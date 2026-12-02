@@ -5,7 +5,7 @@ import json
 import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -69,6 +69,95 @@ class RtcCalculation(BaseModel):
         return self
 
 
+class AjusteBase(BaseModel):
+    """Documento de ajuste da base (tpAjusteBC da calculadora)."""
+    model_config = ConfigDict(extra="forbid")
+    tipo: Literal["101", "102", "103", "104", "105", "199", "9"]
+    valor: Money
+    descricao: Annotated[str, Field(min_length=1, max_length=150)] | None = None
+
+    @model_validator(mode="after")
+    def descricao_199(self):
+        if self.tipo == "199" and not self.descricao:
+            raise ValueError("Ajuste do tipo 199 (outros) exige descrição.")
+        return self
+
+
+class LocacaoBase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pCopropriedade: Rate
+    vTotOper: Money
+    vDescIncondTot: Money
+    somaAjustesLocImoveis: Money
+
+
+class RtcBaseNfse(BaseModel):
+    """Componentes da base IBS/CBS da NFS-e. Ausente = não informado (a calculadora trataria como zero; aqui é
+    recusado antes de chamá-la). Zero só quando informado."""
+    model_config = ConfigDict(extra="forbid")
+    year: Annotated[int, Field(ge=2026, le=2099)]
+    opSimpNac: Literal["1", "2", "3", "4"]
+    regApIBSCBSSN: Literal["1", "2", "3"] | None = None
+    situacao: Literal["comum", "salaoParceiro", "locacao9903"]
+    vServ: Money | None = None
+    vDescIncond: Money | None = None
+    vISSQN: Money | None = None
+    vPIS: Money | None = None
+    vCOFINS: Money | None = None
+    ajustes: list[AjusteBase] | None = Field(None, max_length=50)
+    locacao: LocacaoBase | None = None
+
+    def faltantes(self) -> list[str]:
+        """Componentes essenciais não informados para o ano e a situação (regras da calculadora)."""
+        falta = []
+        if self.situacao == "locacao9903":
+            if self.locacao is None:
+                falta.append("locacao")
+        else:
+            falta += [k for k in ("vServ", "vDescIncond") if getattr(self, k) is None]
+            if self.ajustes is None:
+                falta.append("ajustes")
+            if self.year < 2033 and self.vISSQN is None:
+                falta.append("vISSQN")
+        if self.year < 2027:
+            falta += [k for k in ("vPIS", "vCOFINS") if getattr(self, k) is None]
+        if self.opSimpNac in ("3", "4") and self.regApIBSCBSSN is None:
+            falta.append("regApIBSCBSSN")
+        return falta
+
+    def memoria(self) -> list[dict]:
+        """Composição da base como a calculadora a aplica (revisão fixada), para exibição. O valor é o do motor."""
+        if self.situacao == "locacao9903" and self.locacao is not None:
+            loc = self.locacao
+            return [
+                {"label": "Valor total da locação × copropriedade", "value": str(loc.vTotOper), "op": "+",
+                 "note": f"copropriedade {loc.pCopropriedade}%"},
+                {"label": "Desconto incondicional total × copropriedade", "value": str(loc.vDescIncondTot), "op": "-"},
+                {"label": "Ajustes de locação × copropriedade", "value": str(loc.somaAjustesLocImoveis), "op": "-"},
+                {"label": "PIS", "value": _s(self.vPIS), "op": "-" if self.year < 2027 else "0",
+                 "note": None if self.year < 2027 else "Não deduz a partir de 2027."},
+                {"label": "COFINS", "value": _s(self.vCOFINS), "op": "-" if self.year < 2027 else "0",
+                 "note": None if self.year < 2027 else "Não deduz a partir de 2027."},
+                {"label": "ISSQN", "value": None, "op": "0", "note": "Não deduz na locação (99.03)."},
+            ]
+        soma = sum((a.valor for a in (self.ajustes or []) if a.tipo != "9"), Decimal("0"))
+        return [
+            {"label": "Valor do serviço (vServ)", "value": _s(self.vServ), "op": "+"},
+            {"label": "Desconto incondicional", "value": _s(self.vDescIncond), "op": "-"},
+            {"label": "Ajustes 101–105 e 199", "value": f"{soma:.2f}", "op": "-"},
+            {"label": "ISSQN", "value": _s(self.vISSQN), "op": "-" if self.year < 2033 else "0",
+             "note": None if self.year < 2033 else "Não deduz a partir de 2033."},
+            {"label": "PIS", "value": _s(self.vPIS), "op": "-" if self.year < 2027 else "0",
+             "note": None if self.year < 2027 else "Não deduz a partir de 2027."},
+            {"label": "COFINS", "value": _s(self.vCOFINS), "op": "-" if self.year < 2027 else "0",
+             "note": None if self.year < 2027 else "Não deduz a partir de 2027."},
+        ]
+
+
+def _s(v: Decimal | None) -> str | None:
+    return None if v is None else f"{v:.2f}"
+
+
 class RtcClient:
     def __init__(self, url: str, *, transport: httpx.BaseTransport | None = None):
         parsed = urlsplit(url)
@@ -123,6 +212,16 @@ class RtcClient:
             validation = self.call("POST", "/nfse/indicador-operacao/validate", body=payload)
         return {"indicators": indicators, "classifications": classifications, "validation": validation}
 
+    def base_nfse(self, body: RtcBaseNfse) -> dict:
+        falta = body.faltantes()
+        if falta:
+            raise ProblemError(422, "RTC_BASE_COMPONENTS_MISSING",
+                               "Informe os componentes da base antes de calcular (ausente não é zero).",
+                               errors=[{"field": k, "code": "MISSING", "message": "Componente não informado."}
+                                       for k in falta])
+        out = self.call("POST", "/base-calculo/base-calculo-unificada-nfse", body=base_nfse_payload(body))
+        return {**out, "memory": body.memoria()}
+
     def calculate(self, body: RtcCalculation) -> dict:
         item = {"numero": 1, "nbs": body.nbs, "cst": body.cst, "cClassTrib": body.cClassTrib,
                 "baseCalculo": str(body.base)}
@@ -132,6 +231,21 @@ class RtcClient:
         return self.call("POST", "/regime-geral", body={"id": uuid4().hex, "versao": "1.0.0",
                          "dhFatoGerador": body.occurred_at.isoformat(timespec="seconds"), "municipio": body.municipality,
                          "uf": body.uf, "itens": [item]})
+
+
+def base_nfse_payload(body: RtcBaseNfse) -> dict:
+    payload: dict = {"anoFatoGerador": body.year, "opSimpNac": int(body.opSimpNac), "situacao": body.situacao}
+    for k in ("vServ", "vDescIncond", "vISSQN", "vPIS", "vCOFINS"):
+        v = getattr(body, k)
+        if v is not None:
+            payload[k] = str(v)
+    if body.regApIBSCBSSN is not None:
+        payload["regApIBSCBSSN"] = int(body.regApIBSCBSSN)
+    payload["documentos"] = [{"tpAjusteBC": a.tipo, "vAjusteAplic": str(a.valor),
+                              **({"xTpAjusteBC": a.descricao} if a.descricao else {})} for a in (body.ajustes or [])]
+    if body.locacao is not None:
+        payload["locacao"] = {k: str(v) for k, v in body.locacao.model_dump().items()}
+    return payload
 
 
 def rejection_reason(content: bytes) -> dict | None:

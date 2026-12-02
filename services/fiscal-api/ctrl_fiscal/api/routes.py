@@ -844,3 +844,34 @@ def rtc_classifications(body: RtcClassification, request: Request,
 def rtc_calculate(body: RtcCalculation, request: Request,
                   cc: CompanyCtx = Depends(company_ctx("view"))) -> dict:
     return envelope(_rtc(request).calculate(body))
+
+
+# Origem da conferência IBS/CBS: nota ou rascunho da empresa e do ambiente em exibição (somente leitura).
+from ..rtc import RtcBaseNfse  # noqa: E402
+
+AmbienteRtc = Query(..., pattern="^(mock|restricted|production)$",
+                    description="Ambiente em exibição no painel; a origem precisa ser dele.")
+
+
+@router.get("/rtc/sources/documents/{document_id}", responses=E, tags=["rtc"],
+            summary="Campos da conferência IBS/CBS a partir de nota (XML oficial), com origem e ausências.")
+def rtc_source_document(document_id: str, environment: str = AmbienteRtc,
+                        cc: CompanyCtx = Depends(company_ctx("view")), s: Session = Depends(db_session)) -> dict:
+    from ..domain import rtc_fonte  # noqa: PLC0415
+
+    return rtc_fonte.documento(s, cc.company, document_id, environment)
+
+
+@router.get("/rtc/sources/drafts/{draft_id}", responses=E, tags=["rtc"],
+            summary="Campos da conferência IBS/CBS a partir da versão SALVA do rascunho (409 se mudou).")
+def rtc_source_draft(draft_id: str, version: int = Query(..., ge=1), environment: str = AmbienteRtc,
+                     cc: CompanyCtx = Depends(company_ctx("view")), s: Session = Depends(db_session)) -> dict:
+    from ..domain import rtc_fonte  # noqa: PLC0415
+
+    return rtc_fonte.rascunho(s, cc.company, draft_id, version, environment)
+
+
+@router.post("/rtc/base", responses=E, tags=["rtc"],
+             summary="Base IBS/CBS da NFS-e pela calculadora oficial. Componente ausente é recusado (não vira zero).")
+def rtc_base(body: RtcBaseNfse, request: Request, cc: CompanyCtx = Depends(company_ctx("view"))) -> dict:
+    return envelope(_rtc(request).base_nfse(body))
