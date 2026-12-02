@@ -187,7 +187,8 @@ export const RtcPage: React.FC = () => {
     setErros(x => ({ ...x, ...e }));
     if (!body) { focarPrimeiroErro(e); return; }
     void executar('consulta', () => chaveConsulta(estadoRef.current), () => clients.fiscal.rtcClassifications(companyId, body),
-      resp => setConsulta({ resp, chave: chaveConsulta(estadoRef.current), listas: chaveListas(estadoRef.current) }));
+      resp => setConsulta({ resp, chave: chaveConsulta(estadoRef.current), listas: chaveListas(estadoRef.current) }),
+      () => setConsulta(null)); // falha (inclusive calculadora desligada) não deixa resultado anterior à vista
   };
 
   const calcularBase = (ev: React.FormEvent) => {
@@ -197,7 +198,8 @@ export const RtcPage: React.FC = () => {
     setErros(x => ({ ...x, ...e }));
     if (!body) { focarPrimeiroErro(e); return; }
     void executar('base', () => chaveBase(estadoRef.current), () => clients.fiscal.rtcBase(companyId, body),
-      resp => setBase({ r: C.lerBase(resp.result), chave: chaveBase(estadoRef.current) }));
+      resp => setBase({ r: C.lerBase(resp.result), chave: chaveBase(estadoRef.current) }),
+      () => setBase(null));
   };
 
   const calcular = (ev: React.FormEvent) => {
