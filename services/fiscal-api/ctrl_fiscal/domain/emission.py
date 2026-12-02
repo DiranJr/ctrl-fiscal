@@ -309,15 +309,21 @@ def _finish(sessions: sessionmaker, clock: Clock, owner: str, it: LeasedItem, re
         common = {"lease_owner": None, "lease_expires_at": None, "updated_at": now}
         if state == "AUTHORIZED":
             result = resp.get("result") or {}
-            doc_id = _create_issued_document(s, item, result, bool(resp.get("simulated")), now,
-                                             resp.get("nfse_xml_gzip_b64"))
+            doc_id, xml_diag = _create_issued_document(s, item, result, bool(resp.get("simulated")), now,
+                                                       resp.get("nfse_xml_gzip_b64"))
             _apply(item, status="AUTHORIZED", finished_at=now, document_id=doc_id, last_error_code=None,
                    last_error_message=None, result={
                        "number": result.get("number"), "access_key": result.get("access_key"),
                        "authorized_at": result.get("authorized_at"), "simulated": bool(resp.get("simulated")),
                        "label": "SIMULADA — sem validade fiscal" if resp.get("simulated") else None,
                        "certificate_fingerprint": resp.get("certificate_fingerprint"),
+                       **({"official_xml": xml_diag} if xml_diag else {}),
                    }, **common)
+            if xml_diag:
+                audit(s, now, "emission.official_xml_unparsed", company_id=item.company_id, actor_type="worker",
+                      actor_id=owner, target_type="batch_item", target_id=item.id,
+                      details={"code": xml_diag["code"], "sha256": xml_diag["sha256"],
+                               "access_key": result.get("access_key"), "environment": item.environment})
             if own_draft:
                 draft.status = "AUTHORIZED"
             audit(s, now, "emission.authorized", company_id=item.company_id, actor_type="worker", actor_id=owner,
@@ -396,29 +402,62 @@ def _dec(v: str | None) -> Decimal | None:
     return None if v is None else Decimal(v)
 
 
+def _ingest_official_xml(s: Session, item: BatchItem, result: dict, now: datetime,
+                         nfse_xml_gzip_b64: str) -> tuple[str | None, dict | None]:
+    """Documento a partir do XML oficial devolvido pela Sefin (fonte de verdade).
+
+    A autorização já aconteceu: se o XML não puder ser lido pela plataforma (leiaute novo, campo fora do padrão,
+    GZip/Base64 corrompido), nada é desfeito nem reenviado. O XML original é guardado como veio e o diagnóstico volta
+    para o item; o documento é montado a partir do snapshot do envio, sem apontar para o XML ilegível."""
+    import base64
+    import binascii
+    import hashlib
+
+    from ..clients import CompanyInfo
+    from ..nfse_xml import Limits, XmlRejected, safe_gunzip
+    from .common import store_blob
+    from .ingest import ingest_xml
+
+    original: bytes = nfse_xml_gzip_b64.encode()
+    try:
+        original = base64.b64decode(nfse_xml_gzip_b64, validate=True)
+        original = safe_gunzip(original, 5 * 1024 * 1024)
+        with s.begin_nested():
+            res = ingest_xml(s, company=CompanyInfo.from_dict(item.snapshot["company"]), environment=item.environment,
+                             raw=original, source="EMISSION", simulated=False, now=now, limits=Limits())
+            if res.document_id is None:
+                raise XmlRejected(res.out_of_scope_code or "OUT_OF_SCOPE",
+                                  "A NFS-e devolvida não tem esta empresa como prestadora.")
+            if result.get("access_key") and res.access_key != result.get("access_key"):
+                raise XmlRejected("ACCESS_KEY_MISMATCH", "A chave de acesso do XML difere da informada pela Sefin.")
+        doc = s.get(Document, res.document_id)
+        doc.draft_id = item.draft_id
+        doc.customer_id = (item.snapshot.get("customer") or {}).get("id")
+        doc.dps_id = doc.dps_id or item.dps_id
+        doc.tax_settings = item.snapshot.get("tax_settings")
+        return doc.id, None
+    except Exception as exc:  # noqa: BLE001 - nenhuma falha de leitura pode desfazer a autorização
+        if isinstance(exc, XmlRejected):
+            code, message = exc.code, exc.message
+        elif isinstance(exc, (binascii.Error, ValueError)):
+            code, message = "XML_BASE64_INVALID", "Base64 do XML oficial inválido."
+        elif isinstance(exc, (OSError, EOFError)):
+            code, message = "XML_GZIP_INVALID", "GZip do XML oficial inválido."
+        else:
+            code, message = "XML_READ_FAILED", f"Falha ao ler o XML oficial ({type(exc).__name__})."
+    log.warning("XML oficial ilegível item=%s chave=%s codigo=%s", item.id, result.get("access_key"), code)
+    blob = store_blob(s, item.company_id, original, "XML_UNPARSED", now)
+    return None, {"status": "UNPARSED", "code": str(code)[:60], "message": str(message)[:300], "blob_id": blob.id,
+                  "sha256": hashlib.sha256(original).hexdigest(), "size": len(original)}
+
+
 def _create_issued_document(s: Session, item: BatchItem, result: dict, simulated: bool, now: datetime,
-                            nfse_xml_gzip_b64: str | None = None) -> str:
+                            nfse_xml_gzip_b64: str | None = None) -> tuple[str, dict | None]:
+    xml_diag = None
     if nfse_xml_gzip_b64 and not simulated:
-        # XML oficial devolvido pela Sefin: documento criado a partir dele (fonte de verdade).
-        import base64
-        import gzip
-
-        from ..clients import CompanyInfo
-        from ..nfse_xml import Limits
-        from .ingest import ingest_xml
-
-        from ..nfse_xml import safe_gunzip
-
-        raw = safe_gunzip(base64.b64decode(nfse_xml_gzip_b64), 5 * 1024 * 1024)
-        res = ingest_xml(s, company=CompanyInfo.from_dict(item.snapshot["company"]), environment=item.environment,
-                         raw=raw, source="EMISSION", simulated=False, now=now, limits=Limits())
-        doc = s.get(Document, res.document_id) if res.document_id else None
-        if doc is not None:
-            doc.draft_id = item.draft_id
-            doc.customer_id = (item.snapshot.get("customer") or {}).get("id")
-            doc.dps_id = doc.dps_id or item.dps_id
-            doc.tax_settings = item.snapshot.get("tax_settings")
-            return doc.id
+        doc_id, xml_diag = _ingest_official_xml(s, item, result, now, nfse_xml_gzip_b64)
+        if doc_id is not None:
+            return doc_id, None
     key = result.get("access_key")
     existing = s.scalar(
         select(Document).where(
@@ -426,7 +465,7 @@ def _create_issued_document(s: Session, item: BatchItem, result: dict, simulated
         )
     )
     if existing is not None:
-        return existing.id
+        return existing.id, xml_diag
     snap = item.snapshot
     tax = snap.get("tax_settings") or {}
     customer = snap.get("customer") or {}
@@ -461,7 +500,13 @@ def _create_issued_document(s: Session, item: BatchItem, result: dict, simulated
         tax_settings=tax, review_status=None, version=1, xml_blob_id=None, source="EMISSION",
         simulated=simulated, customer_id=customer.get("id"), draft_id=item.draft_id, created_at=now, updated_at=now,
     )
+    if xml_diag:
+        doc.review_hints = [{"code": "OFFICIAL_XML_UNPARSED",
+                             "message": ("NFS-e autorizada pela Sefin, mas o XML oficial não pôde ser lido pela "
+                                         f"plataforma ({xml_diag['code']}: {xml_diag['message']}). Os dados exibidos "
+                                         "vêm do rascunho enviado; o XML original foi guardado (sha256 "
+                                         f"{xml_diag['sha256']}).")}]
     retencoes_doc.apply(doc)
     s.add(doc)
     s.flush()
-    return doc.id
+    return doc.id, xml_diag
