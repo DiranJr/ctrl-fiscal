@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { IbsCbsFields, IbsCbsPreviewCard, IbsCbsValue, EMPTY_IBS_CBS } from '../components/IbsCbsFields.js';
 import { IbsCbsGroupsState, EMPTY_IBS_GROUPS, groupsFromIbs, applyGroups, validateGroups } from '../components/IbsCbsGruposFields.js';
 import { ObraFields, ObraState, EMPTY_OBRA, obraFromService, obraToService, validateObra, shouldShowObra } from '../components/ObraFields.js';
@@ -12,6 +12,9 @@ import { PendenciasRascunho } from '../components/PendenciasRascunho.js';
 import { normalizarPercentual, trocaDeUnidade } from '../components/tributosAproximados.js';
 import { conflitoPrestacao, dataBr, diaNoFuso, sugestaoAgendamento } from '../components/datasEmissao.js';
 import { motivoNaoExcluir } from '../components/exclusaoRascunho.js';
+import {
+  AVISO_SUBSTITUI_INCERTA, MENSAGEM_INCERTA, TentativaLote, classificarFalha, comEstado, tentativaPara,
+} from '../components/tentativaLote.js';
 import { useUnsavedChanges } from '@ctrl-fiscal/ui';
 import {
   Table,
@@ -847,7 +850,12 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
     ? conflitoPrestacao(drafts.filter((d) => selectedDraftIds.has(d.id)).map((d) => d.service_date), batchMode,
       diaNoFuso(new Date(), currentCompany.timezone), scheduleDateTime)
     : null;
+  // Tentativa atual: a mesma chave é reenviada enquanto o pedido não mudar (ver components/tentativaLote.ts).
+  const tentativaLoteRef = useRef<TentativaLote | null>(null);
+  const enviandoLoteRef = useRef(false); // trava síncrona contra duplo clique antes do re-render
+  const [avisoLote, setAvisoLote] = useState<string | null>(null);
   const handleConfirmBatchScheduling = async () => {
+    if (enviandoLoteRef.current) return;
     if (!currentCompany || selectedDraftIds.size === 0 || !batchReviewConfirmed || (isProd && !prodConfirmed) || conflitoLote) return;
     const companyId = currentCompany.id;
     const timezone = currentCompany.timezone;
@@ -856,35 +864,41 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
       return;
     }
 
+    // Ordem estável (por id): a mesma seleção gera o mesmo pedido, seja qual for a ordem da tabela.
+    const selectedDraftsList = drafts.filter((d) => selectedDraftIds.has(d.id))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const scheduledAtIso = batchMode === 'SCHEDULED' ? parseLocalScheduleToUtcIso(scheduleDateTime, timezone) : undefined;
+    const corpo = {
+      drafts: selectedDraftsList.map((d) => ({ id: d.id, expected_version: d.version })),
+      mode: batchMode,
+      ...(scheduledAtIso ? { scheduled_at: scheduledAtIso } : {}),
+      timezone,
+      ...(isProd ? {
+        production_confirmation: montarConfirmacaoProducao(currentCompany.cnpj, selectedDraftsList.map((d) => ({
+          id: d.id, version: d.version, amount: d.amount, descricao: d.customer?.name || d.customer_name || 'Tomador',
+        })), batchMode),
+      } : {}),
+    };
+    const tentativa = tentativaPara(tentativaLoteRef.current,
+      { companyId, environment: currentCompany.environment ?? 'sem-ambiente', corpo });
+    if (tentativa.substituiIncerta) {
+      // Resultado anterior incerto e pedido diferente: não abre outro lote sem a pessoa conferir antes.
+      tentativaLoteRef.current = { ...tentativa, substituiIncerta: false };
+      setAvisoLote(AVISO_SUBSTITUI_INCERTA);
+      return;
+    }
+    tentativaLoteRef.current = tentativa;
+
+    enviandoLoteRef.current = true;
     setIsSchedulingBatch(true);
     try {
-      const selectedDraftsList = drafts.filter((d) => selectedDraftIds.has(d.id));
-      const draftsPayload = selectedDraftsList.map((d) => ({
-        id: d.id,
-        expected_version: d.version,
-      }));
-
-      const scheduledAtIso = batchMode === 'SCHEDULED' ? parseLocalScheduleToUtcIso(scheduleDateTime, timezone) : undefined;
-      // Chave estável para o MESMO pedido (mesmas versões e ação): clique repetido devolve o mesmo lote.
-      const idempotencyKey = `batch-${companyId}-${batchMode}-${selectedDraftsList.map((d) => `${d.id}.${d.version}`).join('_')}`.slice(0, 200);
-
-      await clients.fiscal.createBatch(
-        companyId,
-        {
-          drafts: draftsPayload,
-          mode: batchMode,
-          ...(scheduledAtIso ? { scheduled_at: scheduledAtIso } : {}),
-          timezone,
-          ...(isProd ? {
-            production_confirmation: montarConfirmacaoProducao(currentCompany.cnpj, selectedDraftsList.map((d) => ({
-              id: d.id, version: d.version, amount: d.amount, descricao: d.customer?.name || d.customer_name || 'Tomador',
-            })), batchMode),
-          } : {}),
-        },
-        idempotencyKey
-      );
+      await clients.fiscal.createBatch(companyId, corpo, tentativa.chave);
+      if (tentativaLoteRef.current?.chave === tentativa.chave) {
+        tentativaLoteRef.current = comEstado(tentativa, 'CONCLUIDA');
+      }
       if (!isSameCompany(companyId)) return; // empresa trocada durante o envio: resposta ignorada
 
+      setAvisoLote(null);
       showToast(batchMode === 'NOW'
         ? `Emissão de ${selectedDraftsList.length} nota(s) iniciada agora. Acompanhe em Agendamentos.`
         : `Lote com ${selectedDraftsList.length} nota(s) agendado com sucesso!`, 'success');
@@ -893,8 +907,20 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
       await refreshCounters();
       onNavigate('agendamentos');
     } catch (err: any) {
-      if (isSameCompany(companyId)) showToast(err.message || 'Falha ao agendar lote de rascunhos.', 'error');
+      const estado = classificarFalha(err);
+      if (tentativaLoteRef.current?.chave === tentativa.chave) {
+        tentativaLoteRef.current = comEstado(tentativa, estado);
+      }
+      if (!isSameCompany(companyId)) return;
+      if (estado === 'INCERTA') {
+        setAvisoLote(MENSAGEM_INCERTA);
+        showToast(MENSAGEM_INCERTA, 'error');
+      } else {
+        setAvisoLote(null);
+        showToast(err?.message || 'Falha ao agendar lote de rascunhos.', 'error');
+      }
     } finally {
+      enviandoLoteRef.current = false;
       setIsSchedulingBatch(false);
     }
   };
@@ -1864,6 +1890,9 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
                 Agendar para {dataBr(conflitoLote.prestacao)} às 00:05
               </Button>
             </div>
+          )}
+          {avisoLote && (
+            <Alert variant="warning" title="Lote sem confirmação">{avisoLote}</Alert>
           )}
           <ConfirmacaoRevisao checked={batchReviewConfirmed} onChange={setBatchReviewConfirmed} />
           {isProd && currentCompany && (

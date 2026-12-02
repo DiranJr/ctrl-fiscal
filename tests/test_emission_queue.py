@@ -112,6 +112,38 @@ def test_idempotency_key_same_payload_same_result_other_payload_409(stack, world
     assert stack.fiscal.get(f"{F}/{world['a']}/batches", headers=world["ha"]).json()["total"] == 1
 
 
+def test_idempotency_same_key_concurrent_request_returns_same_batch(stack, world, monkeypatch):
+    """Duas abas / dois cliques simultâneos com a MESMA chave e o MESMO pedido: a requisição que espera as travas
+    dos rascunhos não pode responder 409; devolve o lote da que venceu (um único lote)."""
+    from ctrl_fiscal.api import routes
+
+    drafts = [make_draft(stack, world) for _ in range(2)]
+    at = stack.clock.now() + timedelta(days=1)
+    body = {"drafts": [{"id": d["id"], "expected_version": d["version"]} for d in drafts],
+            "scheduled_at": at.isoformat(), "timezone": "America/Sao_Paulo"}
+    key = f"batch-{uuid.uuid4()}"
+    real = routes.batches_d.create_batch
+    venceu: dict = {}
+
+    def corrida(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        if not venceu:  # a "outra aba" conclui primeiro, com a mesma chave e o mesmo corpo
+            venceu["em_curso"] = True
+            venceu["r"] = stack.fiscal.post(f"{F}/{world['a']}/batches",
+                                            headers={**world["ha"], "Idempotency-Key": key}, json=body)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(routes.batches_d, "create_batch", corrida)
+    r = stack.fiscal.post(f"{F}/{world['a']}/batches", headers={**world["ha"], "Idempotency-Key": key}, json=body)
+    assert venceu["r"].status_code == 202, venceu["r"].text
+    assert r.status_code == 202, r.text
+    assert r.json() == venceu["r"].json()
+    assert stack.fiscal.get(f"{F}/{world['a']}/batches", headers=world["ha"]).json()["total"] == 1
+    # Conteúdo diferente com a mesma chave continua recusado.
+    outro = {**body, "scheduled_at": (at + timedelta(hours=1)).isoformat()}
+    r2 = stack.fiscal.post(f"{F}/{world['a']}/batches", headers={**world["ha"], "Idempotency-Key": key}, json=outro)
+    assert r2.status_code == 409 and r2.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
+
+
 def test_concurrent_edit_and_frozen_snapshot(stack, world):
     d = make_draft(stack, world)
     url = f"{F}/{world['a']}/drafts/{d['id']}"

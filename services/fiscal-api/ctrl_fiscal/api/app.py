@@ -108,7 +108,16 @@ def run_idempotent(
         if existing.request_hash != request_hash:
             raise ProblemError(409, "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key já usada com outro conteúdo.")
         return existing.response_status, existing.response_body
-    status, body = action()
+    try:
+        status, body = action()
+    except (ProblemError, DomainError):
+        # Requisição concorrente com a MESMA chave e o MESMO pedido pode ter concluído enquanto esta esperava as
+        # travas (ex.: rascunhos do lote): devolve o resultado registrado em vez do erro de conflito.
+        s.rollback()
+        existing = lookup()
+        if existing is not None and existing.request_hash == request_hash:
+            return existing.response_status, existing.response_body
+        raise
     s.add(IdempotencyKey(user_id=cc.user_id, company_id=cc.company.id, operation=operation, key=key,
                          request_hash=request_hash, response_status=status, response_body=body, created_at=now))
     try:
