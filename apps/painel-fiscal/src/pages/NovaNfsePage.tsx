@@ -41,6 +41,7 @@ import { TributosRetencoesForm, TributosRetencoesState } from '../components/Tri
 import { detalhesAliquotaIss } from '../components/aliquotaIss.js';
 import { CanonicalRetentionSummaryCard } from '../components/CanonicalRetentionSummaryCard.js';
 import { useCanonicalRetentions } from '../components/useCanonicalRetentions.js';
+import { irParaConferencia } from '../components/rtcConferencia.js';
 
 const EMPTY_TRIBUTOS: TributosRetencoesState = {
   issqnTaxation: 'TAXABLE',
@@ -1229,9 +1230,29 @@ export const NovaNfsePage: React.FC<{ onNavigate: (route: string) => void }> = (
 
           {/* Action Bar: secundária à esquerda, uma ação primária */}
           <div className="pf-actions-row">
-            <Button variant="outline" isLoading={isValidating} onClick={handleValidateDraft}>
-              Pré-validar DPS
-            </Button>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <Button variant="outline" isLoading={isValidating} onClick={handleValidateDraft}>
+                Pré-validar DPS
+              </Button>
+              {currentCompany?.permissions?.includes('view') && (
+                <Button variant="outline" disabled={!activeDraft} aria-describedby="conferir-ibscbs-nota"
+                  onClick={() => activeDraft && irParaConferencia({
+                    companyId: currentCompany.id, origem: 'rascunho', id: activeDraft.id, versao: activeDraft.version,
+                    ambiente: activeDraft.environment ?? currentCompany.environment ?? 'mock',
+                  }, true)}>
+                  Conferir IBS/CBS
+                </Button>
+              )}
+              {currentCompany?.permissions?.includes('view') && (
+                <small id="conferir-ibscbs-nota" style={{ color: 'var(--color-text-muted)', flexBasis: '100%' }}>
+                  {!activeDraft
+                    ? 'Conferir IBS/CBS: salve o rascunho primeiro; a conferência usa só a versão salva.'
+                    : touched && !savedRef.current
+                      ? `Conferir IBS/CBS abre em nova aba a versão salva v${activeDraft.version}. Há alterações não salvas: elas não entram.`
+                      : `Conferir IBS/CBS abre em nova aba a versão salva v${activeDraft.version}.`}
+                </small>
+              )}
+            </div>
 
             <div className="pf-actions-end">
               <Button variant="ghost" onClick={() => onNavigate('dashboard')}>

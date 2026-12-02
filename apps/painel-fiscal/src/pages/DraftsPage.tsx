@@ -7,6 +7,7 @@ import { ServiceProfilePicker } from '../components/ServiceProfilePicker.js';
 import { RevisaoNfse, ConfirmacaoRevisao } from '../components/RevisaoNfse.js';
 import { ConfirmacaoProducao, montarConfirmacaoProducao, ModoEmissao } from '../components/ConfirmacaoProducao.js';
 import { OperacaoTributaria } from '../components/OperacaoTributaria.js';
+import { irParaConferencia } from '../components/rtcConferencia.js';
 import { useFiscal, logSafe } from '../context/FiscalContext.js';
 import { PendenciasRascunho } from '../components/PendenciasRascunho.js';
 import { normalizarPercentual, trocaDeUnidade } from '../components/tributosAproximados.js';
@@ -1277,6 +1278,21 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
             <div className="pf-actions-row" style={{ width: '100%' }}>
               <div className="pf-help">
                 Versão esperada: <strong>v{editingDraft.version}</strong>
+                {currentCompany?.permissions?.includes('view') && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', marginTop: '0.375rem' }}>
+                    <Button variant="outline" size="sm" aria-describedby="conferir-ibscbs-versao"
+                      onClick={() => irParaConferencia({
+                        companyId: currentCompany.id, origem: 'rascunho', id: editingDraft.id, versao: editingDraft.version,
+                        ambiente: editingDraft.environment ?? currentCompany.environment ?? 'mock',
+                      }, true)}>
+                      Conferir IBS/CBS
+                    </Button>
+                    <span id="conferir-ibscbs-versao">
+                      Abre em nova aba a versão salva v{editingDraft.version}.
+                      {editDirty ? ' Há alterações não salvas: elas não entram na conferência.' : ''}
+                    </span>
+                  </div>
+                )}
                 {motivoNaoExcluir(editingDraft, canPrepare) && (
                   <div data-testid="motivo-excluir">Excluir indisponível: {motivoNaoExcluir(editingDraft, canPrepare)}</div>
                 )}

@@ -1477,3 +1477,32 @@ export interface RtcResponse {
   source: string; revision: string; purpose: 'CONFERENCE_ONLY'; notice: string;
   result: Record<string, unknown>;
 }
+
+/** Origem de cada campo da conferência: XML oficial, rascunho (versão salva), perfil, derivado ou ausente. */
+export type RtcFieldOriginKind = 'XML' | 'RECORD' | 'DRAFT' | 'DRAFT_ESTIMATE' | 'PROFILE' | 'DERIVED' | 'MISSING';
+export interface RtcSourceField {
+  key: string; label: string;
+  value: string | null | { tipo: string; valor: string; descricao?: string }[];
+  origin: { kind: RtcFieldOriginKind; detail: string };
+}
+export interface RtcSource {
+  source: {
+    kind: 'DOCUMENT' | 'DRAFT'; id: string; status: string; environment: string; read_only: true;
+    origin: 'OFFICIAL_XML' | 'RECORD' | 'SAVED_VERSION';
+    direction?: 'ISSUED' | 'RECEIVED'; number?: string | null; simulated?: boolean; version?: number;
+  };
+  fields: RtcSourceField[];
+  missing: string[];
+  not_in_base: { label: string; value: string }[];
+  /** Valores calculados e autorizados pela Sefin (infNFSe/IBSCBS), texto exato do XML; null sem o grupo. */
+  official: Record<string, string | null> | null;
+  notice: string;
+}
+/** Componentes da base IBS/CBS da NFS-e. Ausente = não informado (recusado pelo servidor; nunca vira zero). */
+export interface RtcBaseRequest {
+  year: number; opSimpNac: '1' | '2' | '3' | '4'; regApIBSCBSSN?: '1' | '2' | '3' | null;
+  situacao: 'comum' | 'salaoParceiro' | 'locacao9903';
+  vServ?: string | null; vDescIncond?: string | null; vISSQN?: string | null; vPIS?: string | null; vCOFINS?: string | null;
+  ajustes?: { tipo: string; valor: string; descricao?: string }[] | null;
+  locacao?: { pCopropriedade: string; vTotOper: string; vDescIncondTot: string; somaAjustesLocImoveis: string } | null;
+}

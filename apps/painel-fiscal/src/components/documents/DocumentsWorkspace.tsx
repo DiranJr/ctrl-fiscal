@@ -21,6 +21,7 @@ import { IssReconciliacaoSection } from './IssReconciliacaoSection.js';
 
 const DocumentViewer = lazy(() => import('./DocumentViewer.js'));
 import { CancellationPanel } from './CancellationPanel.js';
+import { irParaConferencia } from '../rtcConferencia.js';
 const PAGE_SIZE = 25;
 const RET_TYPES: { id: RetentionType; label: string }[] = [
   { id: 'ISS', label: 'ISS retido' },
@@ -380,6 +381,9 @@ export const DocumentsWorkspace: React.FC<DocumentsWorkspaceProps> = ({
           subtitle={detail.issued_at ? `Emissão: ${new Date(detail.issued_at).toLocaleString('pt-BR')}` : undefined}>
           <DocumentDetail doc={detail} direction={direction}
             onView={(mode) => setViewer({ doc: detail, mode })} onDownload={(k) => download(detail, k)}
+            onConferir={currentCompany?.permissions?.includes('view') ? () => irParaConferencia({
+              companyId: currentCompany.id, origem: 'documento', id: detail.id, ambiente: detail.environment,
+            }) : undefined}
             extras={<>
               {renderDetailExtras?.(detail, reload, (d) => setDetail(d))}
               {direction === 'ISSUED' && (
@@ -438,7 +442,9 @@ const DocumentDetail: React.FC<{
   onView: (m: ViewerMode) => void;
   onDownload: (k: 'pdf' | 'xml') => void;
   extras?: React.ReactNode;
-}> = ({ doc, direction, onView, onDownload, extras }) => {
+  /** Abre a conferência IBS/CBS com esta nota (XML oficial), no ambiente em exibição. */
+  onConferir?: () => void;
+}> = ({ doc, direction, onView, onDownload, extras, onConferir }) => {
   const r = doc.retention_summary;
   const canPdf = !!doc.danfse_available;
   return (
@@ -448,6 +454,7 @@ const DocumentDetail: React.FC<{
         <Button variant="outline" size="sm" disabled={!canPdf} onClick={() => onDownload('pdf')}><Icon name="download" size={16} /> Baixar PDF</Button>
         <Button variant="outline" size="sm" disabled={!doc.xml_available} onClick={() => onView('xml')}><Icon name="code" size={16} /> Visualizar XML</Button>
         <Button variant="outline" size="sm" disabled={!doc.xml_available} onClick={() => onDownload('xml')}><Icon name="download" size={16} /> Baixar XML original</Button>
+        {onConferir && <Button variant="outline" size="sm" onClick={onConferir}>Conferir IBS/CBS</Button>}
       </div>
       <p style={{ fontSize: '0.75rem', color: 'var(--color-text-subtle)' }}>
         {canPdf

@@ -957,6 +957,15 @@ export class MockFiscalApiClient implements IFiscalApiClient {
   async rtcCalculate(): Promise<never> {
     throw new Error('Cálculos RTC exigem a calculadora oficial no servidor.');
   }
+  async rtcSourceDocument(): Promise<never> {
+    throw new Error('A conferência RTC exige o servidor.');
+  }
+  async rtcSourceDraft(): Promise<never> {
+    throw new Error('A conferência RTC exige o servidor.');
+  }
+  async rtcBase(): Promise<never> {
+    throw new Error('A base pela calculadora exige o servidor.');
+  }
 
   async getIbsCbsPreview(_companyId: string, _draftId: string): Promise<IbsCbsPreview> {
     throw new ProblemDetailsException({ type: 'urn:problem:ibscbs-simulated', title: 'Indisponível na simulação',

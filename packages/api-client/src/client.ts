@@ -1,4 +1,4 @@
-import type { RtcClassificationRequest, RtcCalculationRequest, RtcResponse } from './types.js';
+import type { RtcClassificationRequest, RtcCalculationRequest, RtcResponse, RtcSource, RtcBaseRequest } from './types.js';
 import {
   User,
   Company,
@@ -128,6 +128,11 @@ export interface ICoreApiClient {
 export interface IFiscalApiClient {
   rtcClassifications(companyId: string, body: RtcClassificationRequest): Promise<RtcResponse>;
   rtcCalculate(companyId: string, body: RtcCalculationRequest): Promise<RtcResponse>;
+  /** Campos da conferência a partir de nota do ambiente em exibição (o servidor confere empresa e ambiente). */
+  rtcSourceDocument(companyId: string, documentId: string, environment: string): Promise<RtcSource>;
+  /** Campos a partir da versão SALVA do rascunho; 409 DRAFT_VERSION_CHANGED se ele mudou. */
+  rtcSourceDraft(companyId: string, draftId: string, version: number, environment: string): Promise<RtcSource>;
+  rtcBase(companyId: string, body: RtcBaseRequest): Promise<RtcResponse>;
   getDashboard(companyId: string, environment?: string): Promise<DashboardCounters>;
   getDocuments(companyId: string, filter?: DocumentFilter): Promise<PaginatedResponse<FiscalDocument>>;
   getDocument(companyId: string, documentId: string): Promise<FiscalDocument>;
@@ -734,6 +739,17 @@ export class HttpFiscalApiClient implements IFiscalApiClient {
   }
   async rtcCalculate(companyId: string, body: RtcCalculationRequest): Promise<RtcResponse> {
     return this.request<RtcResponse>(companyId, '/rtc/calculate', { method: 'POST', body: JSON.stringify(body) });
+  }
+  async rtcSourceDocument(companyId: string, documentId: string, environment: string): Promise<RtcSource> {
+    const q = new URLSearchParams({ environment });
+    return this.request<RtcSource>(companyId, `/rtc/sources/documents/${encodeURIComponent(documentId)}?${q}`);
+  }
+  async rtcSourceDraft(companyId: string, draftId: string, version: number, environment: string): Promise<RtcSource> {
+    const q = new URLSearchParams({ environment, version: String(version) });
+    return this.request<RtcSource>(companyId, `/rtc/sources/drafts/${encodeURIComponent(draftId)}?${q}`);
+  }
+  async rtcBase(companyId: string, body: RtcBaseRequest): Promise<RtcResponse> {
+    return this.request<RtcResponse>(companyId, '/rtc/base', { method: 'POST', body: JSON.stringify(body) });
   }
 
   private coreClient?: ICoreApiClient;
