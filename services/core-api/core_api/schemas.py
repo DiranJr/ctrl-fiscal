@@ -312,9 +312,11 @@ class FiscalProfilePatch(Strict):
     postal_code: str | None = Field(None, pattern=r"^\d{8}$", description="CEP do prestador.")
     address: Address | None = Field(None, description="Endereço do prestador (cadastro do workspace).")
     environment: Literal["mock", "restricted"] | None = Field(
-        None, description="Ambiente de emissão. 'production' não é aceito nesta etapa.")
+        None, description="Somente o valor atual é aceito; a troca é feita por POST /companies/{id}/environment "
+                          "(confirmada e auditada). Valor diferente: 409 ENVIRONMENT_CHANGE_REQUIRES_CONFIRMATION.")
     adn_environments: list[Environment] | None = Field(
-        None, description="Ambientes com leitura ADN (somente leitura). 'production' exige certificado válido.")
+        None, description="Somente o valor atual é aceito; habilitar ou desligar a leitura ADN é feito por POST "
+                          "/companies/{id}/environment. Valor diferente: 409 ENVIRONMENT_CHANGE_REQUIRES_CONFIRMATION.")
 
 
 class CertificateInfo(BaseModel):

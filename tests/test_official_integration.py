@@ -205,9 +205,14 @@ def real(ostack):
     uid = ostack.add_user("dono@ex.com")
     ostack.grant(uid, cid)
     h = AuthHeaders(ostack, "dono@ex.com")
+    from core_api.models import Company
+
+    with ostack.core_sessions() as s:  # leitura ADN nos dois ambientes: configuração direta da instalação de teste
+        s.get(Company, cid).adn_environments = ["production", "restricted"]
+        s.commit()
     r = ostack.core.patch(f"{C}/{cid}/fiscal-profile", headers=h, json={
         "simples_option": "1", "special_regime": "0", "municipal_registration": "123456",
-        "adn_environments": ["restricted", "production"], "source": "teste automatizado"})
+        "source": "teste automatizado"})
     assert r.status_code == 200 and r.json()["complete_for_emission"] is True, r.text
     r = ostack.core.post(f"{C}/{cid}/certificate", headers=h, files={"file": ("e.pfx", _pfx(c_cnpj), "application/x-pkcs12")},
                          data={"password": PFX_PASSWORD})

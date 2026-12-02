@@ -39,8 +39,13 @@ def _workspace(st, nome: str, doc: str, dono: str, adn: list[str]) -> dict:  # n
     uid = st.add_user(dono)
     st.grant(uid, cid)
     h = AuthHeaders(st, dono)
+    from core_api.models import Company
+
+    with st.core_sessions() as s:  # situação inicial da instalação de teste (a troca pela API é o que se testa)
+        s.get(Company, cid).adn_environments = adn
+        s.commit()
     r = st.core.patch(f"{C}/{cid}/fiscal-profile", headers=h, json={
-        "simples_option": "1", "special_regime": "0", "adn_environments": adn, "source": "teste automatizado"})
+        "simples_option": "1", "special_regime": "0", "source": "teste automatizado"})
     assert r.status_code == 200, r.text
     r = st.core.post(f"{C}/{cid}/certificate", headers=h, files={"file": ("e.pfx", _pfx(doc), "application/x-pkcs12")},
                      data={"password": PFX_PASSWORD})
@@ -198,3 +203,34 @@ def test_empresa_de_demonstracao_nao_usa_ambiente_oficial(vps):
     r = vps.core.post(f"{C}/{cid}{ENV}", headers=h, json={"environment": "production", "adn_read": True, "confirmation": {
         "company_id": cid, "cnpj": doc, "from_environment": "mock", "to_environment": "production"}})
     assert r.status_code == 422 and r.json()["code"] == "DEMO_COMPANY_OFFICIAL_BLOCKED"
+
+
+# ---------------------------------------------------------------- PATCH do perfil fiscal não troca ambiente
+def test_patch_do_perfil_nao_habilita_leitura_adn_sem_a_troca_confirmada(vps, ws):
+    a = ws["a"]
+    antes = _empresa(vps, a["id"])
+    r = vps.core.patch(f"{C}/{a['id']}/fiscal-profile", headers=a["h"],
+                       json={"adn_environments": ["restricted", "production"]})
+    assert r.status_code == 409 and r.json()["code"] == "ENVIRONMENT_CHANGE_REQUIRES_CONFIRMATION", r.text
+    assert _empresa(vps, a["id"]) == antes
+
+
+def test_patch_do_perfil_nao_troca_o_ambiente_de_emissao(vps, ws):
+    a = ws["a"]
+    antes = _empresa(vps, a["id"])
+    r = vps.core.patch(f"{C}/{a['id']}/fiscal-profile", headers=a["h"], json={"environment": "mock"})
+    assert r.status_code == 409 and r.json()["code"] == "ENVIRONMENT_CHANGE_REQUIRES_CONFIRMATION", r.text
+    r = vps.core.patch(f"{C}/{a['id']}/fiscal-profile", headers=a["h"],
+                       json={"environment": "mock", "adn_environments": [], "phone": "91999990000"})
+    assert r.status_code == 409, r.text  # nada é aplicado em parte
+    assert _empresa(vps, a["id"]) == antes
+    assert vps.core.get(f"{C}/{a['id']}/fiscal-profile", headers=a["h"]).json()["phone"] is None
+
+
+def test_patch_do_perfil_aceita_os_valores_atuais_de_ambiente(vps, ws):
+    a = ws["a"]
+    atual = vps.core.get(f"{C}/{a['id']}/fiscal-profile", headers=a["h"]).json()
+    r = vps.core.patch(f"{C}/{a['id']}/fiscal-profile", headers=a["h"], json={
+        "environment": atual["environment"], "adn_environments": atual["adn_environments"], "phone": "91999990000"})
+    assert r.status_code == 200, r.text
+    assert r.json()["phone"] == "91999990000" and r.json()["adn_environments"] == ["restricted"]

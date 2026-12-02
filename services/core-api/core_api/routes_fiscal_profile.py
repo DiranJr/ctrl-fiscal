@@ -62,7 +62,7 @@ def get_profile(company_id: str, acc: CompanyAccess = Depends(company_access("vi
 
 
 @router.patch("/companies/{company_id}/fiscal-profile", response_model=FiscalProfileOut,
-              responses=problem_responses(401, 403, 422))
+              responses=problem_responses(401, 403, 409, 422))
 def patch_profile(company_id: str, body: FiscalProfilePatch, request: Request,
                   acc: CompanyAccess = Depends(company_access("admin")), s: Session = Depends(db_session)) -> FiscalProfileOut:
     c = s.get(Company, acc.company.id, with_for_update=True)
@@ -74,13 +74,26 @@ def patch_profile(company_id: str, body: FiscalProfilePatch, request: Request,
     ):
         raise ProblemError(422, "DEMO_COMPANY_OFFICIAL_BLOCKED",
                            "Empresa de demonstração não usa ambientes oficiais (Produção Restrita/Produção).")
+    # Ambiente de emissão e leitura ADN mudam só pela troca confirmada (POST /environment), que confere a
+    # confirmação, a instalação e o certificado e registra a auditoria própria. Aqui só valem os valores atuais
+    # (cliente que reenvia o perfil inteiro), inclusive na forma exibida pelo GET.
+    diverge = []
+    if "environment" in changes and changes["environment"] != c.nfse_environment:
+        diverge.append("environment")
+    if "adn_environments" in changes and sorted(set(changes["adn_environments"] or [])) not in (
+            sorted(set(c.adn_environments or [])), sorted(set(c.adn_environments or [c.nfse_environment]))):
+        diverge.append("adn_environments")
+    if diverge:
+        raise ProblemError(409, "ENVIRONMENT_CHANGE_REQUIRES_CONFIRMATION",
+                           "Ambiente de emissão e leitura ADN só mudam pela troca confirmada do ambiente do workspace "
+                           f"(POST /companies/{c.id}/environment). Nada foi alterado.",
+                           errors=[{"field": f, "code": "REQUIRES_CONFIRMATION",
+                                    "message": "Use a troca confirmada do ambiente."} for f in diverge])
     for key, value in changes.items():
-        if key == "environment":
-            c.nfse_environment = value
-        elif key == "source":
+        if key in ("environment", "adn_environments"):
+            continue  # valores atuais (conferido acima)
+        if key == "source":
             c.fiscal_profile_source = value
-        elif key == "adn_environments":
-            c.adn_environments = sorted(set(value))
         elif key == "dps_series":
             from .routes_workspaces import validar_serie
 
