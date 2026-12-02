@@ -17,7 +17,9 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage.js').then((m) => ({
 const AdminUsersPage = lazy(() => import('./pages/AdminUsersPage.js').then((m) => ({ default: m.AdminUsersPage })));
 const AdminWorkspacesPage = lazy(() => import('./pages/AdminWorkspacesPage.js').then((m) => ({ default: m.AdminWorkspacesPage })));
 
-const ROUTES = ['dashboard', 'nova-nfse', 'rascunhos', 'agendamentos', 'emitidas', 'recebidas', 'importar-exportar',
+const RtcPage = lazy(() => import('./pages/RtcPage.js').then((m) => ({ default: m.RtcPage })));
+
+const ROUTES = ['calculadora-rtc', 'dashboard', 'nova-nfse', 'rascunhos', 'agendamentos', 'emitidas', 'recebidas', 'importar-exportar',
   'sincronizacao', 'clientes', 'configuracoes', 'admin-usuarios', 'admin-workspaces'];
 
 /** Telas que não dependem de empresa ativa (ex.: SUPER_ADMIN sem vínculo com empresas). */
@@ -91,6 +93,7 @@ const PainelFiscalContent: React.FC = () => {
       case 'importar-exportar': return <ImportExportPage />;
       case 'sincronizacao': return <SyncPage />;
       case 'clientes': return <CustomersPage />;
+      case 'calculadora-rtc': return <RtcPage />;
       case 'configuracoes': return <SettingsPage />;
       case 'admin-usuarios': return <AdminUsersPage />;
       case 'admin-workspaces': return <AdminWorkspacesPage />;

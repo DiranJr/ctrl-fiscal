@@ -1,3 +1,4 @@
+import type { RtcClassificationRequest, RtcCalculationRequest, RtcResponse } from './types.js';
 import {
   User,
   Company,
@@ -125,6 +126,8 @@ export interface ICoreApiClient {
 }
 
 export interface IFiscalApiClient {
+  rtcClassifications(companyId: string, body: RtcClassificationRequest): Promise<RtcResponse>;
+  rtcCalculate(companyId: string, body: RtcCalculationRequest): Promise<RtcResponse>;
   getDashboard(companyId: string, environment?: string): Promise<DashboardCounters>;
   getDocuments(companyId: string, filter?: DocumentFilter): Promise<PaginatedResponse<FiscalDocument>>;
   getDocument(companyId: string, documentId: string): Promise<FiscalDocument>;
@@ -726,6 +729,13 @@ export class HttpCoreApiClient implements ICoreApiClient {
 }
 
 export class HttpFiscalApiClient implements IFiscalApiClient {
+  async rtcClassifications(companyId: string, body: RtcClassificationRequest): Promise<RtcResponse> {
+    return this.request<RtcResponse>(companyId, '/rtc/classifications', { method: 'POST', body: JSON.stringify(body) });
+  }
+  async rtcCalculate(companyId: string, body: RtcCalculationRequest): Promise<RtcResponse> {
+    return this.request<RtcResponse>(companyId, '/rtc/calculate', { method: 'POST', body: JSON.stringify(body) });
+  }
+
   private coreClient?: ICoreApiClient;
 
   constructor(

@@ -821,3 +821,26 @@ def apply_provider_data(request: Request, cc: CompanyCtx = Depends(company_ctx("
 
 
 __all__ = ["router", "Job"]
+
+
+# Calculadora oficial executada internamente: somente consulta/conferência.
+from ..rtc import RtcCalculation, RtcClassification, RtcClient, envelope
+
+
+def _rtc(request: Request) -> RtcClient:
+    settings = ctx(request).settings
+    if not settings.rtc_enabled:
+        raise ProblemError(503, "RTC_DISABLED", "Calculadora RTC não habilitada nesta instalação.")
+    return RtcClient(settings.rtc_url)
+
+
+@router.post("/rtc/classifications", responses=E, tags=["rtc"])
+def rtc_classifications(body: RtcClassification, request: Request,
+                        cc: CompanyCtx = Depends(company_ctx("view"))) -> dict:
+    return envelope(_rtc(request).classifications(body))
+
+
+@router.post("/rtc/calculate", responses=E, tags=["rtc"])
+def rtc_calculate(body: RtcCalculation, request: Request,
+                  cc: CompanyCtx = Depends(company_ctx("view"))) -> dict:
+    return envelope(_rtc(request).calculate(body))

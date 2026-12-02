@@ -1462,3 +1462,18 @@ export interface IbsCbsPreview {
   observacoes: string[];
   calculado_por: string;
 }
+
+
+/** Consultas RTC isoladas do fluxo de emissão. Valores monetários trafegam como texto. */
+export interface RtcClassificationRequest {
+  on: string; nbs: string; cIndOp?: string; cClassTrib?: string; cTribNac?: string;
+}
+export interface RtcCalculationRequest {
+  occurred_at: string; municipality: number; uf: string; nbs: string;
+  cst: string; cClassTrib: string; base: string;
+  nominal_rates?: { cbs: string; ibsEstadual: string; ibsMunicipal: string };
+}
+export interface RtcResponse {
+  source: string; revision: string; purpose: 'CONFERENCE_ONLY'; notice: string;
+  result: Record<string, unknown>;
+}

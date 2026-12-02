@@ -17,6 +17,8 @@ class FiscalSettings:
     core_service_name: str = "fiscal-api"
     nfse_api_url: str | None = None
     nfse_api_key: str | None = None
+    rtc_enabled: bool = False
+    rtc_url: str = "http://rtc-calculator:8080/api/calculadora"
     enable_docs: bool = False
     export_dir: str = "/data/exports"
     export_max_rows: int = 200_000
@@ -45,6 +47,9 @@ class FiscalSettings:
     companies_refresh_seconds: int = 600
 
     def validate(self) -> None:
+        if self.rtc_enabled:
+            from .rtc import RtcClient
+            RtcClient(self.rtc_url)  # valida configuração sem abrir conexão
         if self.app_env not in ("development", "test", "production"):
             raise ConfigError("APP_ENV inválido")
         if self.app_env == "production" and self.enable_docs:
@@ -66,6 +71,8 @@ class FiscalSettings:
             core_service_name=service_name,
             nfse_api_url=env("NFSE_API_URL", "http://nfse-api:8000") if is_worker else None,
             nfse_api_key=secret("INTERNAL_KEY_FISCAL_WORKER_TO_NFSE") if is_worker else None,
+            rtc_enabled=env_bool("RTC_CALCULATOR_ENABLED", False),
+            rtc_url=env("RTC_CALCULATOR_URL", "http://rtc-calculator:8080/api/calculadora"),
             enable_docs=env_bool("ENABLE_API_DOCS", False),
             export_dir=env("EXPORT_DIR", "/data/exports"),
             export_max_rows=env_int("EXPORT_MAX_ROWS", 200_000),
