@@ -136,6 +136,8 @@ class FakeGov:
                        interm=None, description=inf.findtext(f"{NS}serv/{NS}cServ/{NS}xDescServ"),
                        v_serv=inf.findtext(f"{NS}valores/{NS}vServPrest/{NS}vServ"), issued_at=now,
                        competence_day=inf.findtext(f"{NS}dCompet"))
+        # A Sefin devolve a DPS como foi enviada: o ambiente (tpAmb) da nota é o do envio, não o fixo do modelo.
+        xml = xml.replace(b"<tpAmb>2</tpAmb>", f"<tpAmb>{inf.findtext(f'{NS}tpAmb')}</tpAmb>".encode(), 1)
         if self.embed_posted_dps:
             xml = self._nfse_with_posted_dps(xml, root)
         self.accepted[dps_id] = (key, xml)

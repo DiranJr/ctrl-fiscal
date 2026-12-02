@@ -21,6 +21,7 @@ from sqlalchemy.orm import sessionmaker
 from ctrl_common.clock import Clock
 from ctrl_common.problems import ProblemError
 
+from . import correspondencia
 from .models import Submission
 from .providers.base import (
     CompanyContext,
@@ -54,6 +55,10 @@ def submission_out(row: Submission) -> dict:
 _messages = {
     "TIMEOUT": "Sem confirmação do processamento; será reconciliado por consulta à DPS.",
     "CONNECT_FAILED": "Falha de conexão antes do envio.",
+    "CORRESPONDENCE_NO_XML": "DPS encontrada na consulta, mas o XML da NFS-e não veio: a nota ainda não foi vinculada; "
+                             "nova consulta conferirá se ela corresponde a esta operação.",
+    "CORRESPONDENCE_PENDING": "DPS encontrada na consulta; falta conferir se corresponde a esta operação (reconciliação "
+                              "com o pedido do envio). A nota ainda não foi vinculada.",
 }
 
 
@@ -102,7 +107,7 @@ class Connector:
                     raise ProblemError(409, "SUBMISSION_CONFLICT", "Envio concorrente com o mesmo identificador.")
                 needs_reconcile = False
         if needs_reconcile:
-            rec = self.reconcile(req["submission_id"])
+            rec = self.reconcile(req["submission_id"], req)
             if rec["state"] != "NOT_FOUND":
                 return rec
         return self._transmit(req["submission_id"], company, provider, req)
@@ -148,14 +153,46 @@ class Connector:
             except (ProviderBlocked, TransmissionNotSent, TransmissionUncertain):
                 return self._set(submission_id, state="UNCERTAIN", last_error_code="REJECTION_UNCONFIRMED")
             if q.found:
-                return self._set(submission_id, state="AUTHORIZED", reconciled=True, nfse_xml=q.nfse_xml, result={
-                    "access_key": q.access_key, "number": q.number,
-                    "authorized_at": q.authorized_at.isoformat() if q.authorized_at else None, "reconciled": True,
-                })
+                return self._encontrada(submission_id, provider, company.environment, req, q, outcome.errors)
         return self._set(submission_id, state="REJECTED", errors=outcome.errors[:20])
 
+    def _encontrada(self, submission_id: str, provider: NfseProvider, environment: str, req: dict | None, q,  # noqa: ANN001
+                    rejection_errors: list | None = None) -> dict:
+        """NFS-e encontrada pela consulta da DPS: só vira o resultado deste envio se corresponder à operação enviada."""
+        result = {"access_key": q.access_key, "number": q.number,
+                  "authorized_at": q.authorized_at.isoformat() if q.authorized_at else None, "reconciled": True}
+        if provider.simulated:
+            # Ambiente simulado: a "autoridade" local só registra DPS desta plataforma (sem notas de terceiros).
+            return self._set(submission_id, state="AUTHORIZED", reconciled=True, nfse_xml=q.nfse_xml, result=result)
+        ref = correspondencia.referencia(req["payload"], environment, req["dps"]) if req else None
+        veredito, divergentes = correspondencia.conferir(q.nfse_xml, ref)
+        if veredito == "CONFERE":
+            return self._set(submission_id, state="AUTHORIZED", reconciled=True, nfse_xml=q.nfse_xml,
+                             result={**result, "correspondence": "VERIFIED"})
+        if veredito == "DIVERGE":
+            log.warning("DPS existente diverge do envio submission=%s campos=%s", submission_id, ",".join(divergentes))
+            errs = [{"code": "DPS_ID_IN_USE_OTHER_OPERATION",
+                     "message": ("O Id DPS deste envio já identifica outra NFS-e (chave " + str(q.access_key) + ") "
+                                 "com dados diferentes (" + ", ".join(divergentes) + "). A nota encontrada NÃO foi "
+                                 "vinculada a este rascunho. Confira a numeração da série (outro emissor ou "
+                                 "numeração reiniciada) antes de emitir de novo.")}]
+            return self._set(submission_id, state="REJECTED", errors=(errs + list(rejection_errors or []))[:20])
+        # Sem XML da nota ou sem referência: não vincula; nova reconciliação (com o pedido) decide depois.
+        code = "CORRESPONDENCE_NO_XML" if veredito == "SEM_XML" else "CORRESPONDENCE_PENDING"
+        return self._set(submission_id, state="UNCERTAIN", last_error_code=code, reconciled=True)
+
     # ------------------------------------------------------------ reconciliação
-    def reconcile(self, submission_id: str) -> dict:
+    def reconcile_request(self, req: dict, payload_hash: str) -> dict:
+        """Reconciliação pedida com o MESMO pedido do envio (o worker sempre tem o snapshot)."""
+        with self.sessions() as s:
+            row = s.get(Submission, req["submission_id"])
+            if row is None:
+                raise ProblemError(404, "SUBMISSION_NOT_FOUND", "Envio não registrado.")
+            if row.payload_hash != payload_hash or row.dps_id != req["dps"]["id"] or row.environment != req["environment"]:
+                raise ProblemError(409, "SUBMISSION_PAYLOAD_MISMATCH", "submission_id já usado com outro conteúdo.")
+        return self.reconcile(req["submission_id"], req)
+
+    def reconcile(self, submission_id: str, req: dict | None = None) -> dict:
         with self.sessions() as s:
             row = s.get(Submission, submission_id)
             if row is None:
@@ -172,10 +209,7 @@ class Connector:
         except (ProviderBlocked, TransmissionNotSent, TransmissionUncertain):
             return self._set(submission_id, state="UNCERTAIN", reconciled=True)
         if q.found:
-            return self._set(submission_id, state="AUTHORIZED", reconciled=True, nfse_xml=q.nfse_xml, result={
-                "access_key": q.access_key, "number": q.number,
-                "authorized_at": q.authorized_at.isoformat() if q.authorized_at else None, "reconciled": True,
-            })
+            return self._encontrada(submission_id, provider, company.environment, req, q)
         # Consulta confirmou ausência: reenvio com a MESMA identidade DPS é permitido.
         return self._set(submission_id, state="NOT_FOUND", reconciled=True)
 

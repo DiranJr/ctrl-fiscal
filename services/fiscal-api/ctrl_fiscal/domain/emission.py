@@ -255,8 +255,9 @@ def process_item(
     resp: dict | None = None
     try:
         if it.submit_phase == "SUBMITTING":
-            # Sucessor (ou nova tentativa): consulta antes de qualquer reenvio.
-            resp = nfse.get_submission(it.submission_id, reconcile=True)
+            # Sucessor (ou nova tentativa): consulta antes de qualquer reenvio, levando o MESMO pedido para o conector
+            # conferir se a nota encontrada corresponde a esta operação.
+            resp = nfse.reconcile_submission(submission_payload(it))
         if resp is None or resp.get("state") in ("RECEIVED", "BLOCKED", "NOT_FOUND"):
             # Revalida a data antes de transmitir: a prestação não pode ser posterior à emissão (E0015).
             espera = espera_prestacao(it.snapshot, clock.now())

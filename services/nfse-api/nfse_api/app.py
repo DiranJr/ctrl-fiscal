@@ -254,6 +254,16 @@ def create_app(settings: NfseSettings, clock: Clock | None = None, mock_provider
         auth.authenticate(request, "submissions:read")
         return connector.get(submission_id, reconcile)
 
+    @app.post("/internal/v1/submissions/{submission_id}/reconcile")
+    def reconcile_submission(submission_id: str, body: SubmissionIn, request: Request) -> dict:
+        """Reconciliação com o MESMO pedido do envio: a nota encontrada só é vinculada se corresponder à operação."""
+        auth.authenticate(request, "submissions:read")
+        if body.submission_id != submission_id:
+            raise ProblemError(422, "SUBMISSION_ID_MISMATCH", "submission_id do corpo difere do caminho.")
+        if canonical_hash(body.payload) != body.payload_hash:
+            raise ProblemError(422, "PAYLOAD_HASH_MISMATCH", "Hash informado não corresponde ao payload.")
+        return connector.reconcile_request(body.model_dump(), body.payload_hash)
+
     @app.post("/internal/v1/events")
     def register_event(body: EventIn, request: Request) -> dict:
         auth.authenticate(request, "events:write")

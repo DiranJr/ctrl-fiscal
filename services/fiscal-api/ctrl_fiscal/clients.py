@@ -210,6 +210,15 @@ class NfseClient:
             return r.json()
         raise UpstreamError(_safe_json(r).get("code", "NFSE_ERROR"), r.status_code, _safe_json(r))
 
+    def reconcile_submission(self, payload: dict) -> dict | None:
+        """Reconcilia com o MESMO pedido do envio: o conector só vincula nota encontrada que corresponda a ele."""
+        r = self._call("POST", f"/internal/v1/submissions/{payload['submission_id']}/reconcile", json=payload)
+        if r.status_code == 200:
+            return r.json()
+        if r.status_code == 404:
+            return None
+        raise UpstreamError(_safe_json(r).get("code", "NFSE_ERROR"), r.status_code, _safe_json(r))
+
     def get_submission(self, submission_id: str, reconcile: bool = True) -> dict | None:
         r = self._call("GET", f"/internal/v1/submissions/{submission_id}", params={"reconcile": str(reconcile).lower()})
         if r.status_code == 200:

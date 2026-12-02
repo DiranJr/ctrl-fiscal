@@ -204,7 +204,9 @@ def test_ultimo_super_admin_sob_concorrencia_e_ativacao_concorrente(stack, org):
 
 # ---------------------------------------------------------------- 2.10 conector: recusa x DPS já autorizada
 def test_conector_nao_registra_recusa_quando_a_dps_ja_existe():
-    """400 oficial depois de envio anterior cujo retorno se perdeu: a consulta encontra a DPS => AUTHORIZED."""
+    """400 oficial depois de envio anterior cujo retorno se perdeu: a consulta encontra a DPS => não registra a
+    recusa. Sem o XML não há como conferir se a nota é desta operação, então ela fica em verificação (UNCERTAIN) e
+    não é vinculada; ver tests/test_integridade_dps.py."""
     from datetime import datetime, timezone
 
     from nfse_api.providers.base import QueryOutcome, SubmitOutcome
@@ -246,5 +248,6 @@ def test_conector_nao_registra_recusa_quando_a_dps_ja_existe():
 
     out = conn._transmit(sid, CompanyContext("c" * 36, "1" * 14, "restricted"), Prov(),
                          {"dps": {"id": "DPS" + "1" * 42}, "payload": {}})
-    assert out["state"] == "AUTHORIZED" and out["result"]["reconciled"] is True
+    assert out["state"] == "UNCERTAIN" and out["error"]["code"] == "CORRESPONDENCE_NO_XML", out
+    assert out["result"] is None
     assert cnpj("112223330001") and ORIGIN
