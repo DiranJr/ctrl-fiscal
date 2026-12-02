@@ -3,7 +3,7 @@
   "info": {
     "title": "CTRL Fiscal — Fiscal API",
     "description": "NFS-e: documentos emitidos/recebidos, rascunhos, lotes agendados, importação, exportação e sincronização ADN. Ambiente `mock` é SIMULAÇÃO local, sem validade fiscal.",
-    "version": "0.9.3",
+    "version": "0.9.4",
     "x-contract": "CTRL Fiscal contrato compartilhado v0.9"
   },
   "paths": {
@@ -2366,7 +2366,7 @@
         "tags": [
           "drafts"
         ],
-        "summary": "List Drafts",
+        "summary": "Rascunhos por visão: pending (padrão: tudo que não foi autorizado), issued (autorizados após confirmação oficial) ou all. Filtro e contagens antes da paginação.",
         "operationId": "list_drafts_api_fiscal_v1_companies__company_id__drafts_get",
         "parameters": [
           {
@@ -2418,6 +2418,17 @@
                 }
               ],
               "title": "Customer Id"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(pending|issued|all)$",
+              "default": "pending",
+              "title": "View"
             }
           },
           {
@@ -2867,6 +2878,152 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DraftOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Não autenticado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Acesso negado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Não encontrado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Dados inválidos",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serviço indisponível",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Exclui (logicamente) um rascunho sem transmissão nem vínculo com processamento fiscal. Agendado exige cancelar o agendamento antes. Repetir devolve o mesmo resultado.",
+        "operationId": "delete_draft_api_fiscal_v1_companies__company_id__drafts__draft_id__delete",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Id"
+            }
+          },
+          {
+            "name": "company_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Company Id"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Versão do rascunho que o usuário confirmou.",
+              "title": "Expected Version"
+            },
+            "description": "Versão do rascunho que o usuário confirmou."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftDeleted"
                 }
               }
             }
@@ -3693,6 +3850,7 @@
           "batches"
         ],
         "summary": "List Batches",
+        "description": "Visões pelos estados reais dos itens (filtro e contagens antes da paginação); somente leitura.",
         "operationId": "list_batches_api_fiscal_v1_companies__company_id__batches_get",
         "parameters": [
           {
@@ -3702,6 +3860,17 @@
             "schema": {
               "type": "string",
               "title": "Company Id"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(in_progress|attention|history|all)$",
+              "default": "all",
+              "title": "View"
             }
           },
           {
@@ -4008,6 +4177,152 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CancelPendingOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Não autenticado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Acesso negado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Não encontrado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Dados inválidos",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serviço indisponível",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/fiscal/v1/companies/{company_id}/environment-impact": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "summary": "O que existe em cada ambiente deste workspace e o que acontece com o que estiver em andamento se o ambiente mudar. Somente leitura; a troca é feita no core.",
+        "operationId": "environment_impact_api_fiscal_v1_companies__company_id__environment_impact_get",
+        "parameters": [
+          {
+            "name": "company_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Company Id"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(production|restricted)$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Environment Impact Api Fiscal V1 Companies  Company Id  Environment Impact Get"
                 }
               }
             }
@@ -6179,6 +6494,455 @@
           }
         ]
       }
+    },
+    "/api/fiscal/v1/companies/{company_id}/rtc/sources/documents/{document_id}": {
+      "get": {
+        "tags": [
+          "rtc"
+        ],
+        "summary": "Campos da conferência IBS/CBS a partir de nota (XML oficial), com origem e ausências.",
+        "operationId": "rtc_source_document_api_fiscal_v1_companies__company_id__rtc_sources_documents__document_id__get",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "company_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Company Id"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mock|restricted|production)$",
+              "description": "Ambiente em exibição no painel; a origem precisa ser dele.",
+              "title": "Environment"
+            },
+            "description": "Ambiente em exibição no painel; a origem precisa ser dele."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Rtc Source Document Api Fiscal V1 Companies  Company Id  Rtc Sources Documents  Document Id  Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Não autenticado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Acesso negado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Não encontrado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Dados inválidos",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serviço indisponível",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/fiscal/v1/companies/{company_id}/rtc/sources/drafts/{draft_id}": {
+      "get": {
+        "tags": [
+          "rtc"
+        ],
+        "summary": "Campos da conferência IBS/CBS a partir da versão SALVA do rascunho (409 se mudou).",
+        "operationId": "rtc_source_draft_api_fiscal_v1_companies__company_id__rtc_sources_drafts__draft_id__get",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Id"
+            }
+          },
+          {
+            "name": "company_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Company Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Version"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mock|restricted|production)$",
+              "description": "Ambiente em exibição no painel; a origem precisa ser dele.",
+              "title": "Environment"
+            },
+            "description": "Ambiente em exibição no painel; a origem precisa ser dele."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Rtc Source Draft Api Fiscal V1 Companies  Company Id  Rtc Sources Drafts  Draft Id  Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Não autenticado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Acesso negado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Não encontrado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Dados inválidos",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serviço indisponível",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/fiscal/v1/companies/{company_id}/rtc/base": {
+      "post": {
+        "tags": [
+          "rtc"
+        ],
+        "summary": "Base IBS/CBS da NFS-e pela calculadora oficial. Componente ausente é recusado (não vira zero).",
+        "operationId": "rtc_base_api_fiscal_v1_companies__company_id__rtc_base_post",
+        "parameters": [
+          {
+            "name": "company_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Company Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RtcBaseNfse"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Rtc Base Api Fiscal V1 Companies  Company Id  Rtc Base Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Não autenticado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Acesso negado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Não encontrado",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Dados inválidos",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serviço indisponível",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -6262,6 +7026,57 @@
         "type": "object",
         "title": "AdditionalInfo",
         "description": "serv/infoCompl (TCInfoCompl) — todos opcionais."
+      },
+      "AjusteBase": {
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "101",
+              "102",
+              "103",
+              "104",
+              "105",
+              "199",
+              "9"
+            ],
+            "title": "Tipo"
+          },
+          "valor": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Valor"
+          },
+          "descricao": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Descricao"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "valor"
+        ],
+        "title": "AjusteBase",
+        "description": "Documento de ajuste da base (tpAjusteBC da calculadora)."
       },
       "ApproxTax": {
         "properties": {
@@ -6504,6 +7319,18 @@
             "type": "string",
             "title": "Created By"
           },
+          "needs_attention": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Attention",
+            "description": "Há item rejeitado não resolvido ou bloqueado antes do envio."
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/BatchItemOut"
@@ -6734,6 +7561,155 @@
           "simulated": {
             "type": "boolean",
             "title": "Simulated"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage",
+            "description": "QUEUED | BLOCKED_BEFORE_SEND | SENDING | UNCERTAIN | LOCAL_VALIDATION | OFFICIAL_REJECTION | AUTHORIZED | WITHDRAWN"
+          },
+          "stage_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Label"
+          },
+          "needs_attention": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Attention",
+            "description": "Item que exige revisão (rejeição não resolvida ou bloqueio)."
+          },
+          "guidance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidance",
+            "description": "Como corrigir ou reconciliar."
+          },
+          "transmitted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transmitted",
+            "description": "false/true quando o fluxo garante; null = depende da reconciliação oficial (consulta da DPS)."
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Errors",
+            "description": "Todos os códigos/mensagens registrados, com a origem (LOCAL, OFFICIAL, PROCESSING)."
+          },
+          "customer_document": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Document"
+          },
+          "scheduled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "submission_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submission Id"
+          },
+          "dps_series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dps Series"
+          },
+          "dps_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dps Number"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft",
+            "description": "Rascunho de origem hoje (versão, situação, excluído, ainda vinculado a este item)."
           }
         },
         "type": "object",
@@ -6827,6 +7803,18 @@
           "created_by": {
             "type": "string",
             "title": "Created By"
+          },
+          "needs_attention": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Attention",
+            "description": "Há item rejeitado não resolvido ou bloqueado antes do envio."
           }
         },
         "type": "object",
@@ -6866,6 +7854,33 @@
           "total": {
             "type": "integer",
             "title": "Total"
+          },
+          "view": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View",
+            "description": "in_progress | attention | history | all"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts",
+            "description": "Total de cada visão (um lote encerrado com rejeição pendente conta no histórico e em 'exigem atenção')."
           }
         },
         "type": "object",
@@ -7769,6 +8784,24 @@
           },
           "sync": {
             "$ref": "#/components/schemas/SyncStatus"
+          },
+          "views": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Views",
+            "description": "Contagens pela classificação das listas: drafts, batches e items (active/attention)."
           }
         },
         "type": "object",
@@ -8342,6 +9375,19 @@
               }
             ],
             "description": "IBS/CBS calculados e autorizados pela Sefin para esta NFS-e (não é a prévia local)."
+          },
+          "iss_reconciliation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iss Reconciliation",
+            "description": "NFS-e emitida pela plataforma: estimativa do agendamento (alíquota usada, ISS, retenção, líquido) × valores oficiais da Sefin (pAliqAplic, vISSQN, vTotalRet, vLiq)."
           }
         },
         "type": "object",
@@ -9092,6 +10138,80 @@
         ],
         "title": "DraftCreate"
       },
+      "DraftDeleted": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "default": true
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Deleted At"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Versão do rascunho após a exclusão (preservada)."
+          },
+          "already_deleted": {
+            "type": "boolean",
+            "title": "Already Deleted",
+            "description": "true quando a exclusão já tinha sido feita (repetição idempotente)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "deleted_at",
+          "version",
+          "already_deleted"
+        ],
+        "title": "DraftDeleted"
+      },
+      "DraftDeletion": {
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "title": "Allowed",
+            "description": "true quando DELETE /drafts/{id} seria aceito agora (o servidor confere de novo, com a linha travada)."
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code",
+            "description": "DRAFT_SCHEDULED | DRAFT_PROCESSING | DRAFT_UNCERTAIN | DRAFT_AUTHORIZED | DRAFT_TRANSMITTED | DRAFT_HAS_SUBMISSION | DRAFT_LOCKED | DRAFT_DELETED"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Motivo do impedimento, para exibir junto à ação desabilitada."
+          }
+        },
+        "type": "object",
+        "required": [
+          "allowed"
+        ],
+        "title": "DraftDeletion"
+      },
       "DraftFromDocument": {
         "properties": {
           "source_document_id": {
@@ -9280,7 +10400,19 @@
                 "type": "null"
               }
             ],
-            "title": "Current Item Id"
+            "title": "Current Item Id",
+            "description": "Último item de emissão vinculado; pode ser histórico (item encerrado). Para excluir, use deletion."
+          },
+          "deletion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftDeletion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Se o rascunho pode ser excluído e o motivo quando não pode, pelo histórico real dos itens de emissão."
           },
           "created_at": {
             "type": "string",
@@ -9291,6 +10423,19 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "issued": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued",
+            "description": "Rascunho emitido: nota (document_id, número, chave) e a situação ATUAL — AUTHORIZED, CANCELLED ou SUBSTITUTED."
           }
         },
         "type": "object",
@@ -9337,6 +10482,33 @@
           "total": {
             "type": "integer",
             "title": "Total"
+          },
+          "view": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View",
+            "description": "pending | issued | all"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts",
+            "description": "Total de cada visão (mesma classificação do painel)."
           }
         },
         "type": "object",
@@ -10353,6 +11525,128 @@
             ],
             "title": "Rule",
             "description": "Código da regra oficial (Anexo I), quando houver."
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section",
+            "description": "Seção do rascunho (Tomador, Serviço, Obra, ISSQN, IBS/CBS...)."
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label",
+            "description": "Campo em português."
+          },
+          "blocking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocking",
+            "description": "true = erro que impede agendar/emitir; avisos não bloqueiam."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Texto oficial da regra do Anexo I (sem alteração), quando houver."
+          },
+          "reason_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Source",
+            "description": "Origem: regra oficial do Anexo I, nota de referência ou validação local (sem código oficial)."
+          },
+          "official_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Message",
+            "description": "Mensagem oficial da Sefin para a regra, quando houver."
+          },
+          "xml_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Xml Path",
+            "description": "Elemento da DPS envolvido (DPS/infDPS/...)."
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action",
+            "description": "Orientação: como corrigir (bloqueio) ou o que conferir (aviso)."
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details",
+            "description": "Dados estruturados da pendência (ex.: alíquota do ISS: situação do pAliq, convênio consultado, alíquota parametrizada e referência)."
+          },
+          "target": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target",
+            "description": "Destino da correção: draft_field (field), customer (customer_id), service_profile (profile_id), company ou certificate."
           }
         },
         "type": "object",
@@ -10606,6 +11900,126 @@
           "status"
         ],
         "title": "JobQueued"
+      },
+      "LocacaoBase": {
+        "properties": {
+          "pCopropriedade": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,8}0*$)\\d{0,3}\\.\\d{0,4}0*$)"
+              }
+            ],
+            "title": "Pcopropriedade"
+          },
+          "vTotOper": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Vtotoper"
+          },
+          "vDescIncondTot": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Vdescincondtot"
+          },
+          "somaAjustesLocImoveis": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Somaajusteslocimoveis"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pCopropriedade",
+          "vTotOper",
+          "vDescIncondTot",
+          "somaAjustesLocImoveis"
+        ],
+        "title": "LocacaoBase"
+      },
+      "NominalRates": {
+        "properties": {
+          "cbs": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,8}0*$)\\d{0,3}\\.\\d{0,4}0*$)"
+              }
+            ],
+            "title": "Cbs"
+          },
+          "ibsEstadual": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,8}0*$)\\d{0,3}\\.\\d{0,4}0*$)"
+              }
+            ],
+            "title": "Ibsestadual"
+          },
+          "ibsMunicipal": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,8}0*$)\\d{0,3}\\.\\d{0,4}0*$)"
+              }
+            ],
+            "title": "Ibsmunicipal"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cbs",
+          "ibsEstadual",
+          "ibsMunicipal"
+        ],
+        "title": "NominalRates"
       },
       "ObraAddress": {
         "properties": {
@@ -11369,7 +12783,59 @@
               }
             ],
             "title": "Rate",
-            "description": "pAliq informado; null = a Sefin aplica a alíquota parametrizada."
+            "description": "Alíquota usada na ESTIMATIVA: o pAliq enviado ou, sem ele, a referência; null = nenhuma informada (a Sefin aplica a do município)."
+          },
+          "rate_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "DPS_PALIQ",
+                  "REFERENCE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Source",
+            "description": "Origem de `rate`."
+          },
+          "dps_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dps Rate",
+            "description": "pAliq enviado na DPS (null = não enviado)."
+          },
+          "reference_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Rate",
+            "description": "Alíquota de referência interna (não vai na DPS)."
+          },
+          "estimated_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Amount",
+            "description": "vISSQN estimado = vBC × rate (retido ou não)."
           },
           "amount": {
             "anyOf": [
@@ -11381,13 +12847,14 @@
               }
             ],
             "title": "Amount",
-            "description": "ISSQN retido; null quando não retido ou quando definido pela Sefin."
+            "description": "ISSQN retido estimado; null quando não retido ou sem alíquota."
           },
           "amount_source": {
             "type": "string",
             "enum": [
               "NOT_RETAINED",
               "ESTIMATED_FROM_RATE",
+              "ESTIMATED_FROM_REFERENCE",
               "DETERMINED_BY_SEFIN"
             ],
             "title": "Amount Source"
@@ -11535,6 +13002,13 @@
             },
             "type": "array",
             "title": "Pending"
+          },
+          "basis": {
+            "type": "string",
+            "const": "ESTIMATE",
+            "title": "Basis",
+            "description": "Prévia: os valores oficiais vêm da NFS-e autorizada.",
+            "default": "ESTIMATE"
           }
         },
         "type": "object",
@@ -11702,6 +13176,292 @@
           "expected_version"
         ],
         "title": "ReviewPatch"
+      },
+      "RtcBaseNfse": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "maximum": 2099.0,
+            "minimum": 2026.0,
+            "title": "Year"
+          },
+          "opSimpNac": {
+            "type": "string",
+            "enum": [
+              "1",
+              "2",
+              "3",
+              "4"
+            ],
+            "title": "Opsimpnac"
+          },
+          "regApIBSCBSSN": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "1",
+                  "2",
+                  "3"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regapibscbssn"
+          },
+          "situacao": {
+            "type": "string",
+            "enum": [
+              "comum",
+              "salaoParceiro",
+              "locacao9903"
+            ],
+            "title": "Situacao"
+          },
+          "vServ": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vserv"
+          },
+          "vDescIncond": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vdescincond"
+          },
+          "vISSQN": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vissqn"
+          },
+          "vPIS": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vpis"
+          },
+          "vCOFINS": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vcofins"
+          },
+          "ajustes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AjusteBase"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ajustes"
+          },
+          "locacao": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocacaoBase"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "year",
+          "opSimpNac",
+          "situacao"
+        ],
+        "title": "RtcBaseNfse",
+        "description": "Componentes da base IBS/CBS da NFS-e. Ausente = não informado (a calculadora trataria como zero; aqui é\nrecusado antes de chamá-la). Zero só quando informado."
+      },
+      "RtcCalculation": {
+        "properties": {
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At"
+          },
+          "municipality": {
+            "type": "integer",
+            "maximum": 9999999.0,
+            "minimum": 1000000.0,
+            "title": "Municipality"
+          },
+          "uf": {
+            "type": "string",
+            "pattern": "^(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)$",
+            "title": "Uf"
+          },
+          "nbs": {
+            "type": "string",
+            "pattern": "^[0-9]{9}$",
+            "title": "Nbs"
+          },
+          "cst": {
+            "type": "string",
+            "pattern": "^[0-9]{3}$",
+            "title": "Cst"
+          },
+          "cClassTrib": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "title": "Cclasstrib"
+          },
+          "base": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Base"
+          },
+          "nominal_rates": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NominalRates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "occurred_at",
+          "municipality",
+          "uf",
+          "nbs",
+          "cst",
+          "cClassTrib",
+          "base"
+        ],
+        "title": "RtcCalculation"
+      },
+      "RtcClassification": {
+        "properties": {
+          "on": {
+            "type": "string",
+            "format": "date",
+            "title": "On"
+          },
+          "nbs": {
+            "type": "string",
+            "pattern": "^[0-9]{9}$",
+            "title": "Nbs"
+          },
+          "cIndOp": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cindop"
+          },
+          "cClassTrib": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cclasstrib"
+          },
+          "cTribNac": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:[0-9]{4}|[0-9]{6})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ctribnac"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "on",
+          "nbs"
+        ],
+        "title": "RtcClassification"
       },
       "ServiceIn": {
         "properties": {
@@ -12475,7 +14235,20 @@
               }
             ],
             "title": "Iss Rate",
-            "description": "pAliq (TSDec1V2), informado pelo usuário; não é calculado."
+            "description": "pAliq ENVIADO na DPS (TSDec1V2), informado pelo usuário; não é calculado. Proibido ou obrigatório conforme o convênio do município de incidência (Anexo I, E0617/E0619)."
+          },
+          "iss_reference_rate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[0-9](\\.[0-9]{2})?)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iss Reference Rate",
+            "description": "Alíquota de REFERÊNCIA do ISSQN (%), só para estimar ISS, retenção e líquido. NUNCA vai na DPS; usada na estimativa quando o pAliq não é enviado (ex.: convênio ativo, em que a alíquota é determinada pelo município)."
           },
           "pis_cofins_retention": {
             "anyOf": [
@@ -12735,6 +14508,17 @@
             ],
             "title": "Iss Rate"
           },
+          "iss_reference_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iss Reference Rate"
+          },
           "pis_cofins_retention": {
             "anyOf": [
               {
@@ -12936,6 +14720,18 @@
             },
             "type": "array",
             "title": "Issues"
+          },
+          "validated_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validated Version",
+            "description": "Versão do rascunho a que estas pendências se referem."
           }
         },
         "type": "object",
@@ -12944,187 +14740,6 @@
           "issues"
         ],
         "title": "ValidationOut"
-      },
-      "RtcCalculation": {
-        "properties": {
-          "occurred_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Occurred At"
-          },
-          "municipality": {
-            "type": "integer",
-            "maximum": 9999999.0,
-            "minimum": 1000000.0,
-            "title": "Municipality"
-          },
-          "uf": {
-            "type": "string",
-            "pattern": "^(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)$",
-            "title": "Uf"
-          },
-          "nbs": {
-            "type": "string",
-            "pattern": "^[0-9]{9}$",
-            "title": "Nbs"
-          },
-          "cst": {
-            "type": "string",
-            "pattern": "^[0-9]{3}$",
-            "title": "Cst"
-          },
-          "cClassTrib": {
-            "type": "string",
-            "pattern": "^[0-9]{6}$",
-            "title": "Cclasstrib"
-          },
-          "base": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)"
-              }
-            ],
-            "title": "Base"
-          },
-          "nominal_rates": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/NominalRates"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "occurred_at",
-          "municipality",
-          "uf",
-          "nbs",
-          "cst",
-          "cClassTrib",
-          "base"
-        ],
-        "title": "RtcCalculation"
-      },
-      "RtcClassification": {
-        "properties": {
-          "on": {
-            "type": "string",
-            "format": "date",
-            "title": "On"
-          },
-          "nbs": {
-            "type": "string",
-            "pattern": "^[0-9]{9}$",
-            "title": "Nbs"
-          },
-          "cIndOp": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[0-9]{6}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cindop"
-          },
-          "cClassTrib": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[0-9]{6}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cclasstrib"
-          },
-          "cTribNac": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^(?:[0-9]{4}|[0-9]{6})$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ctribnac"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "on",
-          "nbs"
-        ],
-        "title": "RtcClassification"
-      },
-      "NominalRates": {
-        "properties": {
-          "cbs": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,10}0*$)\\d{0,3}\\.\\d{0,6}0*$)"
-              }
-            ],
-            "title": "Cbs"
-          },
-          "ibsEstadual": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,10}0*$)\\d{0,3}\\.\\d{0,6}0*$)"
-              }
-            ],
-            "title": "Ibsestadual"
-          },
-          "ibsMunicipal": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,10}0*$)\\d{0,3}\\.\\d{0,6}0*$)"
-              }
-            ],
-            "title": "Ibsmunicipal"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "cbs",
-          "ibsEstadual",
-          "ibsMunicipal"
-        ],
-        "title": "NominalRates"
       }
     },
     "securitySchemes": {
