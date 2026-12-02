@@ -57,7 +57,9 @@ def test_upstream_failure_is_not_success_or_zero(status):
         client.calculate(calculation())
 
 
-@pytest.mark.parametrize('response', [b'not-json', b'null', b'NaN', b'x' * 2_000_001])
+# ids curtos: o parâmetro de 2 MB viraria o nome do teste (caminho longo demais no Windows).
+@pytest.mark.parametrize('response', [b'not-json', b'null', b'NaN', b'x' * 2_000_001],
+                         ids=['not-json', 'null', 'nan', 'over-2mb'])
 def test_invalid_and_large_responses(response):
     client = RtcClient('http://rtc', transport=httpx.MockTransport(lambda r: httpx.Response(200, content=response)))
     with pytest.raises(ProblemError):
@@ -113,3 +115,45 @@ def test_authorized_response_is_read_only_and_not_cached_between_workspaces(stac
         assert result.status_code == 200, result.text
         assert result.json()['result']['data']['value'] == '0.10'
         assert result.json()['purpose'] == 'CONFERENCE_ONLY'
+
+
+def test_rates_have_at_most_four_decimals():
+    ok = {'cbs': '8.8000', 'ibsEstadual': '0.0500', 'ibsMunicipal': '0.0001'}
+    assert calculation(occurred_at='2027-01-01T12:00:00-03:00', nominal_rates=ok).nominal_rates.ibsMunicipal == Decimal('0.0001')
+    for bad in ({**ok, 'cbs': '8.80001'}, {**ok, 'ibsEstadual': '100.0001'}):
+        with pytest.raises(ValidationError):
+            calculation(occurred_at='2027-01-01T12:00:00-03:00', nominal_rates=bad)
+
+
+def test_fraction_of_second_rejected_and_sent_without_fraction():
+    with pytest.raises(ValidationError):
+        calculation(occurred_at='2026-12-02T12:00:00.5-03:00')
+    sent = []
+    def handler(request):
+        sent.append(json.loads(request.content)['dhFatoGerador'])
+        return httpx.Response(200, json={})
+    RtcClient('http://rtc', transport=httpx.MockTransport(handler)).calculate(
+        calculation(occurred_at='2026-12-02T12:00:00.000-03:00'))
+    assert sent == ['2026-12-02T12:00:00-03:00']
+
+
+def test_rejection_reason_is_shown_sanitized():
+    body = {'type': 'about:blank', 'title': 'Erro de validação', 'status': 422,
+            'detail': 'cClassTrib 000001 não aplicável ao CST 200\x00 na data informada', 'trace': 'segredo'}
+    client = RtcClient('http://rtc', transport=httpx.MockTransport(
+        lambda r: httpx.Response(422, json=body, headers={'content-type': 'application/problem+json'})))
+    with pytest.raises(ProblemError) as exc:
+        client.calculate(calculation())
+    assert exc.value.code == 'RTC_INPUT_REJECTED'
+    assert 'cClassTrib 000001 não aplicável ao CST 200' in exc.value.detail and '\x00' not in exc.value.detail
+    assert 'segredo' not in exc.value.detail
+    assert exc.value.errors[0]['code'] == 'RTC_HTTP_422'
+    huge = RtcClient('http://rtc', transport=httpx.MockTransport(
+        lambda r: httpx.Response(400, json={'detail': 'x' * 5000})))
+    with pytest.raises(ProblemError) as exc:
+        huge.calculate(calculation())
+    assert len(exc.value.errors[0]['message']) == 300
+    plain = RtcClient('http://rtc', transport=httpx.MockTransport(lambda r: httpx.Response(404, content=b'<html>')))
+    with pytest.raises(ProblemError) as exc:
+        plain.calculate(calculation())
+    assert exc.value.errors[0]['message'] == 'Recusa sem motivo informado pela calculadora.'

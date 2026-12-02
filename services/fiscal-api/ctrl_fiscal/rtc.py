@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
@@ -18,7 +19,9 @@ SOURCE = "https://github.com/ReceitaFederal/calculadora-rtc-regime-regular"
 Digits9 = Annotated[str, Field(pattern=r"^[0-9]{9}$")]
 Digits6 = Annotated[str, Field(pattern=r"^[0-9]{6}$")]
 Money = Annotated[Decimal, Field(ge=0, max_digits=15, decimal_places=2)]
-Rate = Annotated[Decimal, Field(ge=0, le=100, max_digits=9, decimal_places=6)]
+# Alíquota em percentual com até 4 casas decimais (leiaute IBS/CBS: TDec_0302_04).
+Rate = Annotated[Decimal, Field(ge=0, le=100, max_digits=7, decimal_places=4)]
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
 
 class RtcClassification(BaseModel):
@@ -58,6 +61,9 @@ class RtcCalculation(BaseModel):
     def valid_period(self):
         if self.occurred_at.utcoffset() is None:
             raise ValueError("Data do fato gerador precisa incluir o fuso horário.")
+        if self.occurred_at.microsecond:
+            # O leiaute (dhFatoGerador) é AAAA-MM-DDThh:mm:ss±hh:mm: fração de segundo não é arredondada em silêncio.
+            raise ValueError("Data/hora do fato gerador sem frações de segundo (AAAA-MM-DDThh:mm:ss±hh:mm).")
         if (self.occurred_at.year >= 2027) != (self.nominal_rates is not None):
             raise ValueError("Em 2027 ou depois informe as três alíquotas para simulação; antes de 2027 não as informe.")
         return self
@@ -83,9 +89,14 @@ class RtcClient:
                         if len(content) > 2_000_000:
                             raise ProblemError(502, "RTC_INVALID_RESPONSE", "Resposta da calculadora excedeu o limite.")
                     if response.status_code in (400, 404, 422):
-                        # Não refletir corpo arbitrário do serviço; manter o código HTTP para diagnóstico.
-                        raise ProblemError(422, "RTC_INPUT_REJECTED",
-                                           f"A calculadora recusou a consulta (HTTP {response.status_code}). Confira os códigos, a data e a base.")
+                        motivo = rejection_reason(bytes(content))
+                        texto = (motivo or {}).get("detail") or (motivo or {}).get("title")
+                        raise ProblemError(
+                            422, "RTC_INPUT_REJECTED",
+                            f"A calculadora recusou a consulta (HTTP {response.status_code})"
+                            + (f": {texto}" if texto else ". Confira os códigos, a data e a base."),
+                            errors=[{"field": None, "code": f"RTC_HTTP_{response.status_code}",
+                                     "message": texto or "Recusa sem motivo informado pela calculadora."}])
                     if response.status_code != 200:
                         raise ProblemError(503, "RTC_UNAVAILABLE", "Calculadora RTC indisponível; nenhum dado fiscal foi alterado.")
                     data = json.loads(content, parse_float=Decimal,
@@ -119,8 +130,27 @@ class RtcClient:
             item["aliquotasNominais"] = body.nominal_rates.model_dump(mode="json")
         # Sem CNPJ, tomador, certificado ou identidade da DPS no serviço RTC.
         return self.call("POST", "/regime-geral", body={"id": uuid4().hex, "versao": "1.0.0",
-                         "dhFatoGerador": body.occurred_at.isoformat(), "municipio": body.municipality,
+                         "dhFatoGerador": body.occurred_at.isoformat(timespec="seconds"), "municipio": body.municipality,
                          "uf": body.uf, "itens": [item]})
+
+
+def rejection_reason(content: bytes) -> dict | None:
+    """Motivo da recusa no formato da calculadora (RFC 7807: title/detail). Só texto, sem controle, truncado:
+    nunca reflete o corpo inteiro nem outros campos."""
+    try:
+        data = json.loads(content[:20_000])
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    out = {}
+    for key in ("title", "detail"):
+        value = data.get(key)
+        if isinstance(value, str):
+            value = _CONTROL.sub(" ", value).strip()[:300]
+            if value:
+                out[key] = value
+    return out or None
 
 
 def _exact(value):
