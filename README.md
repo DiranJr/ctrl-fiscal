@@ -393,3 +393,44 @@ sujeitos às respectivas licenças e atribuições**, que a MIT do projeto não 
   digital não são publicadas.
 - **Tabelas oficiais** (lista de serviços, NBS, municípios, cIndOp, cClassTrib) usadas pelo código mantêm a fonte
   e as condições de uso do órgão que as publica.
+
+
+## Calculadora RTC da Receita Federal (integração opcional)
+
+A tela **Calculadora IBS/CBS** consulta indicadores, CST/classificações por NBS e competência,
+confere uma combinação de códigos e calcula uma operação de serviço sobre uma **base já informada**.
+Não calcula a base/deduções da NFS-e, não aprova perfis, não altera rascunhos, não envia DPS e não
+substitui o Anexo C nem os valores finais da Sefin. O módulo NFS-e do projeto de origem é beta.
+Operações específicas não cobertas pelo formulário devem ser conferidas no fluxo fiscal próprio;
+o resultado RTC não autoriza aplicar um tratamento tributário.
+
+Fonte: https://github.com/ReceitaFederal/calculadora-rtc-regime-regular
+Revisão fixada: `0d4b073da96db8d015e50736d1552bbc7623224e` (pom: 1.7.3).
+A licença MIT da Receita está em `deploy/rtc/LICENSE.receitafederal` e na imagem.
+O motor usa Java 25 e sua própria base SQLite gerada via Flyway no build e aberta somente para leitura.
+O MySQL dos workspaces não muda; nenhuma migração foi adicionada.
+
+A feature é desligada por padrão. Para ambiente de desenvolvimento/testes, gere a imagem usando a
+sobreposição `deploy/compose.rtc.yaml`, que também configura a fiscal-api. Exemplo, da raiz:
+
+```bash
+docker compose -p ctrlfiscal -f compose.yaml -f deploy/compose.rtc.yaml build rtc-calculator
+docker compose -p ctrlfiscal -f compose.yaml -f deploy/compose.rtc.yaml up -d --no-deps rtc-calculator fiscal-api
+```
+
+A sobreposição precisa ser mantida nos comandos subsequentes; em produção ela entra **depois** de
+`deploy/compose.prod.yaml`. A rede RTC é interna e não publica a porta 8080. Apenas a fiscal-api
+acessa o motor; o navegador usa os endpoints autenticados por empresa com permissão `view`:
+`POST /api/fiscal/v1/companies/{company_id}/rtc/classifications` e `/rtc/calculate`.
+Certificados, cookies e tokens não são repassados ao motor. Não há cache compartilhado ou gravação
+fiscal. Tempo limite e indisponibilidade aparecem como falha de consulta, nunca como resultado zero.
+Valores decimais retornam como texto; respostas registram revisão e, no cálculo, versões de aplicação
+/base e aviso de simulação enviados pelo motor. Em 2027+ as três alíquotas nominais precisam ser
+informadas para simulação; em 2026 não são enviadas. Não extrapolar alíquotas de 2026.
+
+**Pacote VPS:** execute `INCLUDE_RTC=true deploy/empacotar-imagens.sh <VERSAO>` na máquina de build.
+Isso testa/compila o motor e inclui `ctrlfiscal/rtc-calculator:<VERSAO>` no pacote com checksums e licença,
+assim como fiscal-api e painel-fiscal; copiar a sobreposição correspondente para a instalação.
+O `dc` carrega a sobreposição quando `RTC_CALCULATOR_ENABLED=true` no `.env`. Copie a versão nova de `deploy/comum.sh` junto da sobreposição antes de ativar. Não use um deploy genérico sem esses arquivos.
+Rollback: voltar as imagens da fiscal-api e painel ao registro anterior e desabilitar/remover a
+sobreposição RTC; nenhum dado de nota foi alterado. Não executar downgrade de banco.

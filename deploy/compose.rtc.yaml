@@ -1,0 +1,28 @@
+# Sobreposição OPCIONAL. Adicionar depois de compose.yaml e compose.prod.yaml.
+services:
+  rtc-calculator:
+    image: ctrlfiscal/rtc-calculator:${VERSAO:-dev}
+    build:
+      context: .
+      dockerfile: deploy/rtc/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [rtc-internal]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 1024m}
+  fiscal-api:
+    environment:
+      RTC_CALCULATOR_ENABLED: 'true'
+      RTC_CALCULATOR_URL: http://rtc-calculator:8080/api/calculadora
+    networks: [rtc-internal]
+networks:
+  rtc-internal:
+    internal: true

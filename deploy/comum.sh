@@ -65,8 +65,12 @@ env_definir() {
 
 # docker compose com os dois arquivos (base + produção) e o .env da VPS.
 dc() {
+  local rtc_args=()
+  if [[ "$(env_valor RTC_CALCULATOR_ENABLED false)" == "true" ]]; then
+    rtc_args=(-f "$RAIZ/deploy/compose.rtc.yaml")
+  fi
   docker compose --project-name "$PROJETO" --project-directory "$RAIZ" --env-file "$ENV_FILE" \
-    -f "$RAIZ/compose.yaml" -f "$RAIZ/deploy/compose.prod.yaml" "$@"
+    -f "$RAIZ/compose.yaml" -f "$RAIZ/deploy/compose.prod.yaml" "${rtc_args[@]}" "$@"
 }
 
 perfil_ativo() { [[ ",$(env_valor COMPOSE_PROFILES)," == *",ativo,"* ]]; }

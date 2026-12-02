@@ -50,6 +50,13 @@ for s in "${SERVICOS_IMAGEM[@]}"; do
   [[ "$rev" == "$COMMIT" ]] || morrer "$img sem o rótulo de revisão esperado ($rev)"
   IMAGENS+=("$img")
 done
+# Opt-in explícito: exige compilar e testar a calculadora oficial (inclui sua base SQLite).
+if [[ "${INCLUDE_RTC:-false}" == "true" ]]; then
+  docker build --platform "$PLATAFORMA" -f "$RAIZ/deploy/rtc/Dockerfile" \
+    --label "org.opencontainers.image.revision=$COMMIT" \
+    -t "ctrlfiscal/rtc-calculator:$VERSAO" "$RAIZ"
+  IMAGENS+=("ctrlfiscal/rtc-calculator:$VERSAO")
+fi
 for base in "$IMAGEM_MYSQL" "$IMAGEM_GATEWAY"; do
   docker image inspect "$base" >/dev/null 2>&1 || docker pull --platform "$PLATAFORMA" "$base"
   IMAGENS+=("$base")
@@ -74,6 +81,10 @@ docker save "${IMAGENS[@]}" | gzip -6 > "$PACOTE"
 } > "$MANIF"
 LICENCA="$SAIDA/ctrlfiscal-imagens-$VERSAO.LICENSE.txt"
 cp -- "$RAIZ/LICENSE" "$LICENCA"
+if [[ "${INCLUDE_RTC:-false}" == "true" ]]; then
+  printf '\nCalculadora RTC — licença do componente de terceiros:\n' >> "$LICENCA"
+  cat "$RAIZ/deploy/rtc/LICENSE.receitafederal" >> "$LICENCA"
+fi
 SOMAS="$SAIDA/ctrlfiscal-imagens-$VERSAO.SHA256SUMS"
 ( cd "$SAIDA" && sha256sum -- "$(basename "$PACOTE")" "$(basename "$MANIF")" "$(basename "$LICENCA")" > "$(basename "$SOMAS")" )
 msg "pacote pronto: $PACOTE ($(du -h "$PACOTE" | cut -f1))"

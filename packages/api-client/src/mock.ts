@@ -951,6 +951,13 @@ export class MockFiscalApiClient implements IFiscalApiClient {
     return { fonte: 'simulação', publicacao: '', em: on, items: [] };
   }
 
+  async rtcClassifications(): Promise<never> {
+    throw new Error('Consultas RTC exigem a calculadora oficial no servidor.');
+  }
+  async rtcCalculate(): Promise<never> {
+    throw new Error('Cálculos RTC exigem a calculadora oficial no servidor.');
+  }
+
   async getIbsCbsPreview(_companyId: string, _draftId: string): Promise<IbsCbsPreview> {
     throw new ProblemDetailsException({ type: 'urn:problem:ibscbs-simulated', title: 'Indisponível na simulação',
       status: 409, detail: 'A prévia de IBS/CBS exige o servidor (alíquotas com vigência).' });
