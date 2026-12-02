@@ -1,6 +1,12 @@
 name: Calculadora RTC (container oficial)
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'deploy/rtc/**'
+      - 'deploy/compose.rtc.yaml'
+      - 'services/fiscal-api/ctrl_fiscal/rtc.py'
+      - '.github/workflows/rtc.yml'
   pull_request:
     paths:
       - 'deploy/rtc/**'
@@ -17,20 +23,36 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compilar fonte oficial fixada, gerar base e rodar testes upstream
         run: docker build -f deploy/rtc/Dockerfile -t ctrlfiscal/rtc-calculator:ci .
-      - name: Consultar indicadores no motor real sem certificado
+      - name: Consultar, conferir e calcular no motor real (mesmos controles do compose, sem certificado)
         shell: bash
         run: |
           set -euo pipefail
           trap 'docker rm -f rtc-ci >/dev/null 2>&1 || true' EXIT
+          # Mesmos controles de deploy/compose.rtc.yaml: raiz somente leitura, /tmp tmpfs noexec, sem capabilities.
           docker run -d --name rtc-ci --read-only --tmpfs /tmp --cap-drop ALL \
             --security-opt no-new-privileges --memory 1g --cpus 2 \
             -p 127.0.0.1:18080:8080 ctrlfiscal/rtc-calculator:ci
+          base='http://127.0.0.1:18080/api/calculadora'
           for i in $(seq 1 60); do
-            if curl --max-time 5 -fsS 'http://127.0.0.1:18080/api/calculadora/nfse/indicador-operacao?dataOcorrenciaFatoGerador=2026-12-02&nbs=101021100' -o /tmp/rtc-indicators.json; then
-              python -c 'import json; d=json.load(open("/tmp/rtc-indicators.json")); assert isinstance(d,list) and d; assert all("cIndOp" in x for x in d)'
-              exit 0
-            fi
+            curl --max-time 5 -fsS "$base/nfse/indicador-operacao?dataOcorrenciaFatoGerador=2026-12-02&nbs=101021100" -o /tmp/ind.json && break
+            [[ $i == 60 ]] && { docker logs --tail 80 rtc-ci; exit 1; }
             sleep 3
           done
-          docker logs --tail 50 rtc-ci
-          exit 1
+          curl --max-time 15 -fsS "$base/nfse/situacoes-classificacoes-tributarias?nbs=101021100&data=2026-12-02" -o /tmp/cls.json
+          curl --max-time 15 -fsS -H 'Content-Type: application/json' "$base/nfse/indicador-operacao/validate" \
+            -d '{"nbs":"101021100","cIndOp":"020201","cClassTrib":"200046","dataOcorrenciaFatoGerador":"2026-12-02"}' -o /tmp/val.json
+          curl --max-time 15 -fsS -D /tmp/calc.h -H 'Content-Type: application/json' "$base/regime-geral" \
+            -d '{"id":"ci","versao":"1.0.0","dhFatoGerador":"2026-12-02T10:00:00-03:00","municipio":4106902,"uf":"PR","itens":[{"numero":1,"nbs":"101021100","cst":"200","cClassTrib":"200046","baseCalculo":"1000.00"}]}' \
+            -o /tmp/calc.json
+          python3 - <<'PY'
+          import json
+          ind = json.load(open("/tmp/ind.json")); assert isinstance(ind, list) and ind and all("cIndOp" in x for x in ind)
+          cls = json.load(open("/tmp/cls.json")); assert any(x["codigoClassificacaoTributaria"] == "200046" for x in cls)
+          assert json.load(open("/tmp/val.json"))["valido"] is True
+          calc = json.load(open("/tmp/calc.json"))
+          g = calc["objetos"][0]["tribCalc"]["IBSCBS"]["gIBSCBS"]
+          assert g["vBC"] == "1000.00" and isinstance(g["gCBS"]["vCBS"], str), g
+          heads = open("/tmp/calc.h").read().lower()
+          assert "x-calc-app-version" in heads, heads
+          print("RTC ok: indicadores, classificações, conferência e cálculo POST")
+          PY
