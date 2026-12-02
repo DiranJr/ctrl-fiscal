@@ -34,6 +34,20 @@ CSTAT_LABELS = {
     "107": "NFS-e MEI",
 }
 
+# Fontes cuja origem a plataforma não confere: XML/evento enviado pelo usuário (assinatura não verificada). As demais
+# (ADN, EMISSION, EVENT_REQ) chegam por canal oficial autenticado (mTLS com o Sistema Nacional, via conector).
+UNVERIFIED_SOURCES = frozenset({"IMPORT"})
+
+
+def verified_source(source: str | None) -> bool:
+    return source not in UNVERIFIED_SOURCES
+
+
+def event_applies(event_source: str | None, document_source: str | None) -> bool:
+    """Evento muda a situação da nota se veio de fonte oficial, ou se a própria nota também foi importada (histórico
+    trazido de outro sistema). Evento importado nunca altera nota recebida por fonte oficial."""
+    return verified_source(event_source) or not verified_source(document_source)
+
 
 @dataclass
 class IngestResult:
@@ -44,6 +58,7 @@ class IngestResult:
     document_id: str | None = None
     event_row_id: str | None = None
     out_of_scope_code: str | None = None
+    event_not_applied: bool = False  # evento de cancelamento importado ignorado por a nota ser oficial
 
 
 def company_role(parsed: ParsedNfse, company_cnpj: str) -> tuple[str | None, str | None]:
@@ -88,12 +103,16 @@ def ingest_xml(
     if role not in ("PRESTADOR", "TOMADOR"):
         return IngestResult("NFSE", "OUT_OF_SCOPE", parsed.access_key, role, out_of_scope_code=oos)
     existing = s.scalar(
-        select(Document.id).where(
+        select(Document).where(
             Document.company_id == company.id, Document.environment == environment, Document.access_key == parsed.access_key
-        )
+        ).with_for_update()
     )
-    if existing:
-        return IngestResult("NFSE", "DUPLICATE", parsed.access_key, role, document_id=existing)
+    if existing is not None:
+        if verified_source(source) and not verified_source(existing.source):
+            # Nota importada (não verificada) com a mesma chave: a versão oficial substitui o conteúdo.
+            _replace_unverified(s, existing, parsed, company, environment, role, raw, source, simulated, now, blob)
+            return IngestResult("NFSE", "CREATED", parsed.access_key, role, document_id=existing.id)
+        return IngestResult("NFSE", "DUPLICATE", parsed.access_key, role, document_id=existing.id)
     if blob is None:
         blob = store_blob(s, company.id, raw, "XML", now)
     doc = _document_from(parsed, company, environment, role, source, simulated, now, blob.id)
@@ -109,24 +128,50 @@ def ingest_xml(
             )
         )
         return IngestResult("NFSE", "DUPLICATE", parsed.access_key, role, document_id=existing)
-    # Eventos que chegaram antes da NFS-e (ordem do NSU segue a recepção no ADN).
-    pending = s.scalars(
+    _apply_events(s, company, environment, doc)
+    _link_substitution(s, company, environment, doc, now)
+    return IngestResult("NFSE", "CREATED", parsed.access_key, role, document_id=doc.id)
+
+
+def _apply_events(s: Session, company: CompanyInfo, environment: str, doc: Document) -> None:
+    """Eventos já registrados para a chave (chegaram antes da NFS-e: a ordem do NSU segue a recepção no ADN). Só os
+    que valem para a fonte da nota mudam a situação."""
+    events = s.scalars(
         select(DocumentEvent).where(
             DocumentEvent.company_id == company.id,
             DocumentEvent.environment == environment,
-            DocumentEvent.access_key == parsed.access_key,
-            DocumentEvent.document_id.is_(None),
-        )
+            DocumentEvent.access_key == doc.access_key,
+        ).order_by(DocumentEvent.occurred_at, DocumentEvent.id)
     ).all()
-    for ev in pending:
+    for ev in events:
         ev.document_id = doc.id
-        if ev.cancels_document:
+        if ev.cancels_document and event_applies(ev.source, doc.source):
             doc.status = "CANCELLED"
             doc.cancellation_event_type = ev.event_type
             if ev.substitute_access_key:
                 doc.substituted_by_access_key = ev.substitute_access_key
+
+
+# Colunas preservadas quando a versão oficial substitui uma nota importada: identidade do registro e vínculos
+# internos. Todo o conteúdo fiscal, a situação e a conferência passam a vir do XML oficial.
+_KEEP_ON_REPLACE = frozenset({"id", "company_id", "environment", "access_key", "created_at", "customer_id", "draft_id"})
+
+
+def _replace_unverified(s: Session, doc: Document, parsed: ParsedNfse, company: CompanyInfo, environment: str,
+                        role: str, raw: bytes, source: str, simulated: bool, now: datetime,
+                        blob: StoredBlob | None) -> None:
+    if blob is None:
+        blob = store_blob(s, company.id, raw, "XML", now)
+    fresh = _document_from(parsed, company, environment, role, source, simulated, now, blob.id)
+    retencoes_doc.apply(fresh)
+    previous_version = doc.version
+    for col in Document.__table__.columns:
+        if col.key not in _KEEP_ON_REPLACE:
+            setattr(doc, col.key, getattr(fresh, col.key))
+    doc.version = previous_version + 1
+    doc.updated_at = now
+    _apply_events(s, company, environment, doc)
     _link_substitution(s, company, environment, doc, now)
-    return IngestResult("NFSE", "CREATED", parsed.access_key, role, document_id=doc.id)
 
 
 def _link_substitution(s: Session, company: CompanyInfo, environment: str, doc: Document, now: datetime) -> None:
@@ -240,12 +285,12 @@ def _ingest_event(
     now: datetime, blob: StoredBlob | None,
 ) -> IngestResult:
     existing = s.scalar(
-        select(DocumentEvent.id).where(
+        select(DocumentEvent).where(
             DocumentEvent.company_id == company.id, DocumentEvent.environment == environment, DocumentEvent.event_id == ev.event_id
-        )
+        ).with_for_update()
     )
-    if existing:
-        return IngestResult("EVENT", "EVENT_DUPLICATE", ev.access_key, event_row_id=existing)
+    if existing is not None and not (verified_source(source) and not verified_source(existing.source)):
+        return IngestResult("EVENT", "EVENT_DUPLICATE", ev.access_key, event_row_id=existing.id)
     doc = s.scalar(
         select(Document).where(
             Document.company_id == company.id, Document.environment == environment, Document.access_key == ev.access_key
@@ -253,6 +298,17 @@ def _ingest_event(
     )
     if blob is None:
         blob = store_blob(s, company.id, raw, "XML", now)
+    if existing is not None:
+        # Evento importado (não verificado) com o mesmo Id: a versão oficial substitui o registro e passa a valer.
+        for attr, value in {"access_key": ev.access_key, "document_id": doc.id if doc else None,
+                            "event_type": ev.event_type, "sequence": ev.sequence, "description": ev.description,
+                            "occurred_at": ev.occurred_at, "cancels_document": ev.cancels_document,
+                            "substitute_access_key": ev.substitute_key, "blob_id": blob.id, "source": source,
+                            "simulated": simulated}.items():
+            setattr(existing, attr, value)
+        _cancel_by_event(doc, ev, source, now)
+        return IngestResult("EVENT", "EVENT_CREATED", ev.access_key, document_id=doc.id if doc else None,
+                            event_row_id=existing.id)
     row = DocumentEvent(
         company_id=company.id, environment=environment, access_key=ev.access_key, document_id=doc.id if doc else None,
         event_id=ev.event_id, event_type=ev.event_type, sequence=ev.sequence, description=ev.description,
@@ -266,11 +322,22 @@ def _ingest_event(
             s.flush()
     except IntegrityError:
         return IngestResult("EVENT", "EVENT_DUPLICATE", ev.access_key)
-    if doc is not None and ev.cancels_document and doc.status != "CANCELLED":
+    applied = _cancel_by_event(doc, ev, source, now)
+    return IngestResult("EVENT", "EVENT_CREATED", ev.access_key, document_id=doc.id if doc else None, event_row_id=row.id,
+                        event_not_applied=doc is not None and ev.cancels_document and not applied)
+
+
+def _cancel_by_event(doc: Document | None, ev: ParsedEvent, source: str, now: datetime) -> bool:
+    """Aplica o cancelamento à nota; False quando o evento não vale para ela (importado sobre nota oficial)."""
+    if doc is None or not ev.cancels_document:
+        return False
+    if not event_applies(source, doc.source):
+        return False
+    if doc.status != "CANCELLED":
         doc.status = "CANCELLED"
         doc.cancellation_event_type = ev.event_type
         if ev.substitute_key:
             doc.substituted_by_access_key = ev.substitute_key
         doc.version += 1
         doc.updated_at = now
-    return IngestResult("EVENT", "EVENT_CREATED", ev.access_key, document_id=doc.id if doc else None, event_row_id=row.id)
+    return True

@@ -178,6 +178,10 @@ def run_import(
                     counts["created"] += 1
                 elif res.outcome in ("EVENT_CREATED",):
                     counts["events"] += 1
+                    if res.event_not_applied:
+                        _add_error(s, job, name, "EVENT_NOT_APPLIED_UNVERIFIED",
+                                   "Evento importado registrado, mas não altera a situação da nota recebida por fonte "
+                                   "oficial: a assinatura do XML importado não é verificada.", max_errors)
                 elif res.outcome in ("DUPLICATE", "EVENT_DUPLICATE"):
                     counts["duplicates"] += 1
                     _add_error(s, job, name, "DUPLICATE_IGNORED", "Documento/evento já existente; mantido o original.", max_errors)

@@ -142,7 +142,10 @@ def eligibility(s: Session, company: CompanyInfo, doc: Document, now: datetime, 
     if active is not None:
         common.append({"code": "CANCELLATION_IN_PROGRESS", "message": "Já existe pedido em andamento para esta nota."})
 
-    types = [e.event_type for e in _events(s, doc)]
+    from .ingest import event_applies
+
+    # Evento importado (não verificado) não bloqueia nem libera o cancelamento de nota oficial.
+    types = [e.event_type for e in _events(s, doc) if event_applies(e.source, doc.source)]
     has = set(types)
     cancel_only: list[dict] = []
     analysis_only: list[dict] = []
