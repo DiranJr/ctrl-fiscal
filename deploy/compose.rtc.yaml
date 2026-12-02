@@ -1,7 +1,8 @@
 # Sobreposição OPCIONAL. Adicionar depois de compose.yaml e compose.prod.yaml.
+# Na VPS, ligue e desligue SOMENTE com deploy/rtc.sh (habilitar confere imagem, arquitetura, revisões e prontidão).
 services:
   rtc-calculator:
-    image: ctrlfiscal/rtc-calculator:${VERSAO:-dev}
+    image: ctrlfiscal/rtc-calculator:${VERSAO_RTC_CALCULATOR:-${VERSAO:-dev}}
     build:
       context: .
       dockerfile: deploy/rtc/Dockerfile

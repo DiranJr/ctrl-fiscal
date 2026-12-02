@@ -17,9 +17,14 @@
 #   - a pilha publica SÓ 127.0.0.1:${HTTP_PORT}; a porta precisa estar livre (ou já ser do gateway do CTRL
 #     Fiscal) e nunca ser 3001 (outro sistema); o HTTPS é do Nginx do host (deploy/nginx/*.conf).
 #
-# Passos: pré-checagens -> pacote de imagens (sha256 + docker load) -> backup cifrado -> MySQL -> migrações
-#         (credenciais DDL) -> gatilhos de auditoria imutável -> serviços -> saúde -> registro da versão.
-# Se a verificação falhar, NADA é desfeito automaticamente: avalie e use deploy/rollback.sh (leia o cabeçalho).
+# Passos: pré-checagens -> REGISTRO do que está instalado (deploy/versoes.sh; antes de qualquer ação) -> pacote
+#         de imagens (sha256 + docker load) -> conferência das migrações (banco x imagens em execução x versão
+#         nova; recusa se o banco estiver à frente da versão nova) -> plano e confirmação -> calculadora RTC
+#         verificada (só se RTC_CALCULATOR_ENABLED=true) -> backup cifrado -> MySQL -> migrações (credenciais DDL)
+#         -> gatilhos de auditoria imutável -> serviços -> saúde (e prontidão RTC) -> novo registro e histórico.
+# Todos os serviços passam para a VERSAO nova: as variáveis VERSAO_<SERVIÇO> (rollback por serviço) são removidas.
+# Se a verificação falhar, NADA é desfeito automaticamente: avalie e use deploy/rollback.sh, que volta CADA
+# serviço à imagem do registro gravado antes desta implantação (leia o cabeçalho).
 # Ambiente em espera (COMPOSE_PROFILES sem "ativo"): o fiscal-worker é mantido PARADO.
 # =============================================================================================================
 set -euo pipefail
@@ -32,7 +37,7 @@ while [[ $# -gt 0 ]]; do
     --pacote) PACOTE="${2:?informe o arquivo do pacote}"; shift 2 ;;
     --sem-backup) SEM_BACKUP=true; shift ;;
     --confirmar) CONFIRMAR=true; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     -*) morrer "opção desconhecida: $1" ;;
     *) [[ -z "$VERSAO_NOVA" ]] || morrer "versão informada duas vezes"; VERSAO_NOVA="$1"; shift ;;
   esac
@@ -43,7 +48,7 @@ done
 exigir_comando docker curl awk sed ss sha256sum gunzip
 [[ "$(id -u)" -eq 0 ]] || morrer "execute como root (sudo)"
 [[ -f "$ENV_FILE" ]] || morrer "$ENV_FILE ausente (copie deploy/env.producao.exemplo e ajuste)"
-if grep -q 'TROQUE-ME' "$ENV_FILE"; then morrer "$ENV_FILE ainda contém valores TROQUE-ME"; fi
+if grep -v '^[[:space:]]*#' "$ENV_FILE" | grep -q 'TROQUE-ME'; then morrer "$ENV_FILE ainda contém valores TROQUE-ME"; fi
 [[ "$(stat -c %a "$ENV_FILE")" == "600" ]] || aviso "$ENV_FILE deveria ter modo 600"
 
 v="$(docker compose version --short 2>/dev/null || echo 0)"
@@ -72,24 +77,10 @@ done
 [[ "$(env_valor NFSE_MOCK_ENABLED false)" == "false" ]] || morrer "NFSE_MOCK_ENABLED precisa ser false em produção"
 [[ "$(env_valor ALLOW_INSECURE_DEV_COOKIE false)" == "false" ]] || morrer "ALLOW_INSECURE_DEV_COOKIE precisa ser false"
 
-VERSAO_ATUAL="$(env_valor VERSAO)"
-PERFIS="$(env_valor COMPOSE_PROFILES)"
-
-cat <<PLANO
--------------------------------------------------------------------------------
-Plano de implantação do CTRL Fiscal (projeto Compose: $PROJETO)
-  versão atual : ${VERSAO_ATUAL:-nenhuma}
-  versão nova  : $VERSAO_NOVA
-  pacote       : ${PACOTE:-(imagens já carregadas)}
-  perfis       : ${PERFIS:-nenhum} $(perfil_ativo && echo '(AMBIENTE ATIVO: worker ligado)' || echo '(EM ESPERA: worker parado)')
-  gateway      : 127.0.0.1:$PORTA  <-  Nginx do host  <-  https://$(env_valor DOMINIO)
-  backup antes : $($SEM_BACKUP && echo 'NÃO (primeira instalação)' || echo 'sim, cifrado')
--------------------------------------------------------------------------------
-PLANO
-if ! $CONFIRMAR; then
-  read -r -p "Digite IMPLANTAR para continuar: " resp
-  [[ "$resp" == "IMPLANTAR" ]] || morrer "cancelado pelo operador"
-fi
+# ---------------------------------------------------------------------------------------------- registro
+# Antes de qualquer ação: o que está instalado AGORA (ID de cada imagem em execução, revisões dos bancos, VERSAO*
+# do .env). Somente leitura, mais as etiquetas id-<12 hex> que preservam as imagens para o rollback por serviço.
+REGISTRO_ANTES="$("$RAIZ/deploy/versoes.sh" registrar "antes-$VERSAO_NOVA")" || morrer "não foi possível registrar as versões instaladas"
 
 # ---------------------------------------------------------------------------------------------- imagens
 imagens_presentes() {
@@ -109,15 +100,55 @@ if [[ -n "$PACOTE" ]]; then
   gunzip -c "$PACOTE" | docker load
 fi
 imagens_presentes || morrer "imagens da versão $VERSAO_NOVA incompletas (use --pacote)"
-arq_img="$(docker image inspect -f '{{.Architecture}}' "ctrlfiscal/core-api:$VERSAO_NOVA")"
-arq_vps="$(dpkg --print-architecture 2>/dev/null || uname -m)"
-[[ "$arq_img" == "$arq_vps" || ( "$arq_img" == amd64 && "$arq_vps" == x86_64 ) || ( "$arq_img" == arm64 && "$arq_vps" == aarch64 ) ]] || \
-  morrer "imagem $arq_img não corresponde à arquitetura da VPS ($arq_vps); reempacote com PLATAFORMA"
+for s in "${SERVICOS_IMAGEM[@]}" rtc-calculator; do
+  docker image inspect "ctrlfiscal/$s:$VERSAO_NOVA" >/dev/null 2>&1 || continue
+  arq_img="$(docker image inspect -f '{{.Architecture}}' "ctrlfiscal/$s:$VERSAO_NOVA")"
+  [[ "$arq_img" == "$(arquitetura_vps)" ]] || \
+    morrer "ctrlfiscal/$s:$VERSAO_NOVA é $arq_img e a VPS é $(arquitetura_vps); reempacote com PLATAFORMA"
+done
+if [[ "$(env_valor RTC_CALCULATOR_ENABLED false)" == "true" ]]; then
+  docker image inspect "ctrlfiscal/rtc-calculator:$VERSAO_NOVA" >/dev/null 2>&1 || \
+    morrer "RTC_CALCULATOR_ENABLED=true e falta ctrlfiscal/rtc-calculator:$VERSAO_NOVA (pacote com INCLUDE_RTC=true), ou desabilite antes: deploy/rtc.sh desabilitar"
+fi
 docker image inspect "$IMAGEM_MYSQL" >/dev/null 2>&1 || aviso "imagem do MySQL por digest não está local: o Compose fará pull do Docker Hub (mesmo digest)"
 
 # Permissões dos segredos dependem destes ids (ver deploy/gerar-segredos.sh).
 gid_app="$(docker run --rm --network none --entrypoint id "ctrlfiscal/core-api:$VERSAO_NOVA" -g)"
 [[ "$gid_app" == "999" ]] || morrer "gid inesperado na imagem da aplicação ($gid_app); ajuste o grupo dos segredos"
+
+# ---------------------------------------------------------------------------------------------- migrações (conferência)
+msg "conferência das migrações (nada é alterado)"
+"$RAIZ/deploy/versoes.sh" migracoes "$VERSAO_NOVA" || morrer "a versão $VERSAO_NOVA não é compatível com o banco atual; nada foi alterado"
+
+VERSAO_ATUAL="$(env_valor VERSAO)"
+PERFIS="$(env_valor COMPOSE_PROFILES)"
+
+cat <<PLANO
+-------------------------------------------------------------------------------
+Plano de implantação do CTRL Fiscal (projeto Compose: $PROJETO)
+  versão atual : ${VERSAO_ATUAL:-nenhuma}
+  versão nova  : $VERSAO_NOVA
+  pacote       : ${PACOTE:-(imagens já carregadas)}
+  perfis       : ${PERFIS:-nenhum} $(perfil_ativo && echo '(AMBIENTE ATIVO: worker ligado)' || echo '(EM ESPERA: worker parado)')
+  gateway      : 127.0.0.1:$PORTA  <-  Nginx do host  <-  https://$(env_valor DOMINIO)
+  backup antes : $($SEM_BACKUP && echo 'NÃO (primeira instalação)' || echo 'sim, cifrado')
+  registro     : $REGISTRO_ANTES
+                 (rollback por serviço: deploy/rollback.sh --registro $(basename "$REGISTRO_ANTES"))
+  por serviço  : $(POR_SERVICO="$(grep -E '^VERSAO_[A-Z_]+=' "$ENV_FILE" | tr '\n' ' ' || true)"; [[ -n "$POR_SERVICO" ]] && echo "$POR_SERVICO(serão REMOVIDAS: todos vão para $VERSAO_NOVA)" || echo 'nenhuma VERSAO_<SERVIÇO> no .env')
+  calculadora  : $([[ "$(env_valor RTC_CALCULATOR_ENABLED false)" == "true" ]] && echo "LIGADA: ctrlfiscal/rtc-calculator:$VERSAO_NOVA verificada antes de qualquer mudança" || echo 'desligada (para ligar depois: deploy/rtc.sh habilitar)')
+-------------------------------------------------------------------------------
+PLANO
+if ! $CONFIRMAR; then
+  read -r -p "Digite IMPLANTAR para continuar: " resp
+  [[ "$resp" == "IMPLANTAR" ]] || morrer "cancelado pelo operador"
+fi
+
+# ---------------------------------------------------------------------------------------------- calculadora
+if [[ "$(env_valor RTC_CALCULATOR_ENABLED false)" == "true" ]]; then
+  msg "calculadora RTC ligada: verificando a versão nova antes de qualquer mudança"
+  "$RAIZ/deploy/rtc.sh" verificar "$VERSAO_NOVA" --fiscal-api "ctrlfiscal/fiscal-api:$VERSAO_NOVA" || \
+    morrer "calculadora RTC da versão $VERSAO_NOVA reprovada; nada foi alterado. Desabilite (deploy/rtc.sh desabilitar) ou corrija o pacote"
+fi
 
 # ---------------------------------------------------------------------------------------------- backup
 if container_rodando "$MYSQL_CONTAINER"; then
@@ -138,6 +169,9 @@ install -d -m 700 "$ESTADO_DIR"
 # A variável de ambiente tem precedência sobre o .env no Compose: a nova versão só é gravada no .env depois
 # que as migrações passarem (se falharem, os serviços em execução e o .env continuam na versão anterior).
 export VERSAO="$VERSAO_NOVA"
+# VERSAO_<SERVIÇO> do .env (restauração por serviço) manteriam serviços na versão antiga: ficam vazias no
+# ambiente (que tem precedência sobre o .env) e são removidas do .env depois das migrações.
+for s in "${SERVICOS_VERSIONADOS[@]}"; do export "$(var_versao "$s")="; done
 dc config --quiet || morrer "configuração do Compose inválida"
 
 msg "MySQL"
@@ -149,6 +183,7 @@ for m in core-migrate fiscal-migrate nfse-migrate; do
   dc run --rm --no-deps "$m" || morrer "migração $m falhou; serviços e .env NÃO foram atualizados. Avalie antes de qualquer rollback."
 done
 env_definir VERSAO "$VERSAO_NOVA"
+for s in "${SERVICOS_VERSIONADOS[@]}"; do env_remover "$(var_versao "$s")"; done
 
 msg "gatilhos de auditoria imutável (idempotente)"
 if command -v python3 >/dev/null 2>&1; then
@@ -175,6 +210,12 @@ done
 if ! perfil_ativo && container_rodando "${PROJETO}-fiscal-worker-1"; then
   erro "worker em execução num ambiente EM ESPERA"; falhou=1
 fi
+if [[ "$(env_valor RTC_CALCULATOR_ENABLED false)" == "true" ]]; then
+  esperar_saudavel "${PROJETO}-rtc-calculator-1" 120 || falhou=1
+  msg "prontidão da calculadora RTC vista de dentro do fiscal-api"
+  docker exec -i -e RTC_SONDA_PRAZO=240 -e PYTHONDONTWRITEBYTECODE=1 "${PROJETO}-fiscal-api-1" python - < "$RAIZ/deploy/rtc-sonda.py" || {
+    erro "calculadora RTC não respondeu ao fiscal-api; para indisponibilidade explícita: deploy/rtc.sh desabilitar"; falhou=1; }
+fi
 codigo="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORTA}/api/" || true)"
 [[ "$codigo" == "404" ]] || { erro "gateway em 127.0.0.1:$PORTA respondeu $codigo (esperado 404 em /api/)"; falhou=1; }
 codigo="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORTA}/login" || true)"
@@ -194,11 +235,13 @@ else
   aviso "https://$(env_valor DOMINIO)/login respondeu '$codigo' (site do Nginx do host instalado? deploy/nginx/)"
 fi
 
-printf '%s\t%s\t%s\t%s\n' "$(date -Is)" "${VERSAO_ATUAL:-nenhuma}" "$VERSAO_NOVA" "$([[ $falhou -eq 0 ]] && echo ok || echo FALHA)" \
-  >> "$ESTADO_DIR/historico-implantacoes.tsv"
+REGISTRO_DEPOIS="$("$RAIZ/deploy/versoes.sh" registrar "depois-$VERSAO_NOVA" 2>/dev/null || echo '(falhou)')"
+printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "${VERSAO_ATUAL:-nenhuma}" "$VERSAO_NOVA" "$([[ $falhou -eq 0 ]] && echo ok || echo FALHA)" \
+  "$(basename "$REGISTRO_ANTES")" >> "$ESTADO_DIR/historico-implantacoes.tsv"
+msg "registro depois da implantação: $REGISTRO_DEPOIS"
 if [[ $falhou -ne 0 ]]; then
   erro "implantação de $VERSAO_NOVA com falha de saúde. Veja: docker compose -p $PROJETO logs --tail 200 <serviço>"
-  erro "rollback de imagens: deploy/rollback.sh ${VERSAO_ATUAL:-<versao-anterior>} (leia as restrições sobre migrações)"
+  erro "rollback por serviço: deploy/rollback.sh --registro $(basename "$REGISTRO_ANTES") (leia as restrições sobre migrações)"
   exit 1
 fi
 msg "implantação concluída: versão $VERSAO_NOVA saudável ($(perfil_ativo && echo 'ATIVA' || echo 'EM ESPERA'))"

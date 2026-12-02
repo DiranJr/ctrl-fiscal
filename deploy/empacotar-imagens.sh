@@ -74,6 +74,7 @@ docker save "${IMAGENS[@]}" | gzip -6 > "$PACOTE"
   echo "plataforma=$PLATAFORMA"
   for img in "${IMAGENS[@]}"; do
     case "$img" in
+      ctrlfiscal/rtc-calculator:*) docker image inspect -f "imagem=$img id={{.Id}} arquitetura={{.Architecture}} revisao={{index .Config.Labels \"org.opencontainers.image.revision\"}} receita={{index .Config.Labels \"br.gov.receitafederal.rtc.revision\"}}" "$img" ;;
       ctrlfiscal/*) docker image inspect -f "imagem=$img id={{.Id}} arquitetura={{.Architecture}} revisao={{index .Config.Labels \"org.opencontainers.image.revision\"}}" "$img" ;;
       *)            docker image inspect -f "imagem=$img id={{.Id}} arquitetura={{.Architecture}} (imagem base fixada por digest)" "$img" ;;
     esac

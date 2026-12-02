@@ -25,6 +25,15 @@ BANCOS=(ctrl_core ctrl_fiscal ctrl_nfse)
 IMAGEM_MYSQL="mysql:8.4@sha256:6ea90827b1100f8f2ae306a539f86d2c264a26ed435a2a9f75551dd5c3aeb242"
 IMAGEM_GATEWAY="nginxinc/nginx-unprivileged:1.28-alpine@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8"
 SERVICOS_IMAGEM=(core-api fiscal-api fiscal-worker nfse-api web painel-fiscal)
+# Cada serviço pode estar numa versão própria: VERSAO_<SERVIÇO> no .env (ex.: VERSAO_FISCAL_API), senão VERSAO.
+# As variáveis por serviço são gravadas só por deploy/versoes.sh restaurar e removidas pelo implantar.sh.
+SERVICOS_VERSIONADOS=("${SERVICOS_IMAGEM[@]}" rtc-calculator)
+# Banco de cada serviço (guarda de migrações). web, painel-fiscal e rtc-calculator não usam banco.
+declare -A BANCO_DO_SERVICO=([core-api]=ctrl_core [fiscal-api]=ctrl_fiscal [fiscal-worker]=ctrl_fiscal [nfse-api]=ctrl_nfse)
+# Calculadora RTC: revisão do código oficial da Receita fixada no build (rótulo da imagem; deploy/rtc/Dockerfile).
+RTC_REVISAO_OFICIAL="0d4b073da96db8d015e50736d1552bbc7623224e"
+RTC_REDE="${PROJETO}_rtc-internal"
+PACOTES_DIR="${CTRL_PACOTES_DIR:-/opt/ctrlfiscal/pacotes}"
 
 # Expressões de senha avaliadas DENTRO do container MySQL (nunca no host).
 PW_SEGREDO='"$(cat /run/secrets/mysql_root_password)"'
@@ -63,10 +72,24 @@ env_definir() {
   chmod 600 "$tmp"; mv "$tmp" "$ENV_FILE"
 }
 
-# docker compose com os dois arquivos (base + produção) e o .env da VPS.
+# Remove KEY do .env (mesmo cuidado do env_definir). Sem efeito se não existir.
+env_remover() {
+  local chave="$1" tmp
+  [[ -f "$ENV_FILE" ]] && grep -qE "^${chave}=" "$ENV_FILE" || return 0
+  tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
+  grep -vE "^${chave}=" "$ENV_FILE" > "$tmp" || true
+  chmod 600 "$tmp"; mv "$tmp" "$ENV_FILE"
+}
+
+# Nome da variável de versão de um serviço: fiscal-api -> VERSAO_FISCAL_API.
+var_versao() { local s="${1^^}"; printf 'VERSAO_%s' "${s//-/_}"; }
+
+# docker compose com os dois arquivos (base + produção) e o .env da VPS. A sobreposição RTC entra quando o .env
+# tem RTC_CALCULATOR_ENABLED=true. CTRL_FORCAR_RTC=1 a inclui sem ligar nada: use SÓ em comandos que nomeiam
+# apenas o rtc-calculator (deploy/rtc.sh); um "up" do fiscal-api com ela ligaria a calculadora.
 dc() {
   local rtc_args=()
-  if [[ "$(env_valor RTC_CALCULATOR_ENABLED false)" == "true" ]]; then
+  if [[ "${CTRL_FORCAR_RTC:-0}" == "1" || "$(env_valor RTC_CALCULATOR_ENABLED false)" == "true" ]]; then
     rtc_args=(-f "$RAIZ/deploy/compose.rtc.yaml")
   fi
   docker compose --project-name "$PROJETO" --project-directory "$RAIZ" --env-file "$ENV_FILE" \
@@ -76,6 +99,38 @@ dc() {
 perfil_ativo() { [[ ",$(env_valor COMPOSE_PROFILES)," == *",ativo,"* ]]; }
 
 container_rodando() { [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null || true)" == "true" ]]; }
+
+# Arquitetura da VPS no vocabulário do Docker (amd64/arm64).
+arquitetura_vps() {
+  local a; a="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+  case "$a" in x86_64) a=amd64 ;; aarch64) a=arm64 ;; esac
+  printf '%s' "$a"
+}
+
+# Id (sha256:...) da imagem em uso por um container; vazio se não existir.
+imagem_do_container() { docker inspect -f '{{.Image}}' "$1" 2>/dev/null || true; }
+
+# Rótulo de uma imagem; vazio se não houver.
+rotulo_imagem() { docker image inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null || true; }
+
+# Cabeça(s) Alembic conhecidas por uma imagem (sem rede e sem banco), separadas por vírgula.
+cabecas_da_imagem() {
+  docker run --rm --network none --entrypoint alembic "$1" heads 2>/dev/null | awk '{print $1}' | LC_ALL=C sort | paste -sd, -
+}
+
+# Revisão(ões) gravadas no banco (alembic_version), separadas por vírgula; vazio se não houver tabela.
+revisao_no_banco() {
+  printf 'SELECT version_num FROM %s.alembic_version;\n' "$1" | mysql_exec "$MYSQL_CONTAINER" "$PW_SEGREDO" 2>/dev/null \
+    | LC_ALL=C sort | paste -sd, - || true
+}
+
+# Migrações entre a revisão "rev" (exclusive) e "ate" (padrão: heads), segundo a imagem ("" = nenhuma). Falha (1)
+# se a imagem não conhece as revisões ou se "rev" não é anterior a "ate" (ex.: banco à frente da imagem).
+migracoes_pendentes() {
+  local img="$1" rev="$2" ate="${3:-heads}" saida
+  saida="$(docker run --rm --network none --entrypoint alembic "$img" history -r "${rev}:${ate}" 2>/dev/null)" || return 1
+  printf '%s\n' "$saida" | awk -v r="$rev" '$2 == "->" { alvo = $3; sub(/,$/, "", alvo); if (alvo != r) print }'
+}
 
 # SQL pela entrada padrão; a senha de root é resolvida dentro do container.
 #   mysql_exec <container> <expressão-de-senha> [opções extras do cliente mysql]

@@ -235,8 +235,11 @@ manual do Nginx, depois de `nginx -t`).
 | `empacotar-imagens.sh` | Na máquina de build: constrói as 6 imagens da `VERSAO`, salva com as imagens base fixadas por digest num `.tar.gz` com manifesto e SHA-256. |
 | `gerar-segredos.sh` | Gera ou importa os segredos (pasta 700/root; arquivos 440 com dono 10001 e grupo 999, lidos pelos containers). |
 | `inventario-vps.sh` | Inventário **somente leitura** do servidor (recursos, Docker, portas, sites do Nginx, redes, firewall). |
-| `implantar.sh` | Implantação manual: confere porta/Nginx/segredos, confere o SHA-256 e carrega o pacote, faz backup cifrado, migrações, gatilhos de auditoria, sobe e verifica a saúde. |
-| `rollback.sh` | Volta as imagens para a versão anterior (já carregadas); recusa se o banco tiver migrações que a versão antiga não conhece. |
+| `implantar.sh` | Implantação manual: confere porta/Nginx/segredos, **registra as versões instaladas**, confere o SHA-256 e carrega o pacote, **confere as migrações antes de agir**, verifica a calculadora RTC (se ligada), faz backup cifrado, migrações, gatilhos de auditoria, sobe e verifica a saúde. |
+| `versoes.sh` | Registro do que está **efetivamente** em execução (ID de cada imagem, revisão, arquitetura, revisão Alembic de cada banco, `VERSAO*` do `.env`), conferência de migrações e restauração de **cada serviço à sua própria imagem anterior**. |
+| `rollback.sh` | Rollback por serviço a partir do registro gravado antes da última implantação (`versoes.sh restaurar`); recusa se o banco tiver migrações que a imagem antiga não conhece. |
+| `rtc.sh` / `rtc-sonda.py` | Calculadora RTC: `verificar` (imagem, arquitetura, revisões e prontidão, sem tocar nos serviços), `habilitar` e `desabilitar`. |
+| `empacotar-arquivos.sh` / `instalar-arquivos.sh` | Pacote dos arquivos de implantação de um commit (com somas e versões conhecidas) e instalador que confere cada arquivo antes de substituir, guarda os originais e permite desfazer. |
 | `backup-criptografado.sh` / `restaurar-verificado.sh` | Backup cifrado com chave pública e restauração verificada em MySQL temporário. |
 | `migracao-dados.sh` | Migração dos dados da instalação atual para a VPS, com ensaio, corte, ativação e retorno. |
 | `firewall-ufw.sh` | Exemplo de firewall que preserva o SSH e os serviços existentes (simulação por padrão). |
@@ -277,14 +280,27 @@ O resultado é o ambiente **em espera** (`COMPOSE_PROFILES` vazio): aplicação 
 `https://${DOMINIO}`, sem worker. Atualizações seguem o mesmo caminho
 (`empacotar-imagens.sh` → `implantar.sh <V> --pacote ...`, agora com backup automático antes).
 
-**Rollback de imagens:** `deploy/rollback.sh <VERSAO_ANTERIOR>` (sem argumento, usa a anterior do histórico em
-`/opt/ctrlfiscal/estado/historico-implantacoes.tsv`). Migrações não são desfeitas; se o banco já estiver em
-migração desconhecida pela versão antiga, o rollback é recusado. Restaurar backup por cima de documentos fiscais
-novos é proibido — rollback de banco só com análise.
+**Versões por serviço e rollback:** os serviços podem estar em versões diferentes (`VERSAO_<SERVIÇO>` no `.env`,
+senão `VERSAO`). Antes de qualquer ação o `implantar.sh` grava um registro do que está em execução
+(`deploy/versoes.sh registrar`; `/opt/ctrlfiscal/estado/versoes/`, modo 400, com soma) e fixa cada imagem em
+`ctrlfiscal/<serviço>:id-<12 hex>`. `deploy/rollback.sh` (ou `--registro <registro> [serviço ...]`) volta cada
+serviço à **sua** imagem registrada, pelo ID, e confere o ID em execução. Migrações não são desfeitas: para cada
+serviço com banco a restauração só é aceita se o banco estiver na cabeça conhecida pela imagem, ou na mesma
+revisão do registro com essa imagem em execução; senão é recusada (nada muda). Restaurar backup por cima de
+documentos fiscais novos é proibido — rollback de banco só com análise. Não use `VERSAO=<x> docker compose ...`
+direto: o `.env` deixaria de dizer o que está em execução.
 
-Migração fiscal **0012** (exclusão lógica de rascunhos) só acrescenta colunas que aceitam nulo: a versão anterior (até a 0011) funciona com o banco migrado, mas o `rollback.sh` recusa por comparar a revisão do banco. Para voltar só as imagens afetadas sem desfazer a migração, recrie `fiscal-api` e `painel-fiscal` com a versão anterior (`VERSAO=<anterior>` no `docker compose ... up -d --no-deps --no-build fiscal-api painel-fiscal`); rascunhos excluídos voltam a aparecer enquanto a versão anterior estiver em uso e somem de novo ao reimplantar a atual. Não use `alembic downgrade` (apagaria a marca de exclusão).
+Migração fiscal **0012** (exclusão lógica de rascunhos) só acrescenta colunas que aceitam nulo e a core **0007**
+(permissão `create_workspace`) só acrescenta uma coluna com padrão `false`: a versão anterior funciona com o banco
+migrado. Para voltar `fiscal-api`/`painel-fiscal` ou `core-api` a uma imagem anterior a elas, use
+`deploy/rollback.sh --registro <registro> <serviços> --aceitar-banco-a-frente`, que só aceita se a revisão do banco
+descende da cabeça da imagem e lista as migrações à frente antes da confirmação. Enquanto a versão anterior estiver
+em uso, rascunhos excluídos voltam a aparecer e só o SUPER_ADMIN cria workspaces. Não use `alembic downgrade`.
 
-Migração core **0007** (permissão `create_workspace`) só acrescenta uma coluna com padrão `false`: a versão anterior funciona com o banco migrado. Rollback de imagens do `core-api` e do `painel-fiscal` pelo mesmo procedimento (sem `alembic downgrade`); enquanto a versão anterior estiver em uso, só o SUPER_ADMIN cria workspaces e a permissão concedida fica guardada para quando a versão atual voltar.
+**Atualizar só os arquivos de implantação** (sem copiar a árvore): na máquina de build,
+`deploy/empacotar-arquivos.sh <commit>`; na VPS, extraia o pacote e rode `./instalar-arquivos.sh` (só confere e
+mostra NOVO/SUBSTITUIR/IGUAL/DIVERGENTE) e depois `./instalar-arquivos.sh --aplicar`. Arquivo com alteração local
+(DIVERGENTE) interrompe tudo; `.env`, segredos, certificados e dados nunca são tocados.
 
 **Ambiente ativo:** o perfil Compose `ativo` liga o `fiscal-worker` (sincronização ADN, filas de emissão e
 cancelamento, importações, exportações e limpezas). **Só um ambiente pode ter worker ativo** (a VPS ou a
@@ -397,10 +413,11 @@ sujeitos às respectivas licenças e atribuições**, que a MIT do projeto não 
 
 ## Calculadora RTC da Receita Federal (integração opcional)
 
-A tela **Calculadora IBS/CBS** consulta indicadores, CST/classificações por NBS e competência,
-confere uma combinação de códigos e calcula uma operação de serviço sobre uma **base já informada**.
-Não calcula a base/deduções da NFS-e, não aprova perfis, não altera rascunhos, não envia DPS e não
-substitui o Anexo C nem os valores finais da Sefin. O módulo NFS-e do projeto de origem é beta.
+A tela **Calculadora IBS/CBS** (também pelo botão "Conferir IBS/CBS" da nota e do rascunho) consulta
+indicadores, CST/classificações por NBS e competência, confere uma combinação de códigos, calcula a base
+IBS/CBS da NFS-e pela calculadora (componente ausente é recusado, nunca vira zero) e calcula a operação sobre a
+base informada. Não aprova perfis, não altera rascunhos, não envia DPS e não substitui o Anexo C nem os valores
+finais da Sefin. O módulo NFS-e do projeto de origem é beta.
 Operações específicas não cobertas pelo formulário devem ser conferidas no fluxo fiscal próprio;
 o resultado RTC não autoriza aplicar um tratamento tributário.
 
@@ -429,8 +446,14 @@ Valores decimais retornam como texto; respostas registram revisão e, no cálcul
 informadas para simulação; em 2026 não são enviadas. Não extrapolar alíquotas de 2026.
 
 **Pacote VPS:** execute `INCLUDE_RTC=true deploy/empacotar-imagens.sh <VERSAO>` na máquina de build.
-Isso testa/compila o motor e inclui `ctrlfiscal/rtc-calculator:<VERSAO>` no pacote com checksums e licença,
-assim como fiscal-api e painel-fiscal; copiar a sobreposição correspondente para a instalação.
-O `dc` carrega a sobreposição quando `RTC_CALCULATOR_ENABLED=true` no `.env`. Copie a versão nova de `deploy/comum.sh` junto da sobreposição antes de ativar. Não use um deploy genérico sem esses arquivos.
-Rollback: voltar as imagens da fiscal-api e painel ao registro anterior e desabilitar/remover a
-sobreposição RTC; nenhum dado de nota foi alterado. Não executar downgrade de banco.
+Isso testa/compila o motor e inclui `ctrlfiscal/rtc-calculator:<VERSAO>` no pacote com checksums e licença
+(o manifesto traz o ID, a revisão do commit e a revisão do código da Receita). Os arquivos de implantação vão
+pelo pacote de `deploy/empacotar-arquivos.sh` (sobreposição, `comum.sh`, `rtc.sh`, `rtc-sonda.py` e os demais).
+
+Na VPS, **não edite `RTC_CALCULATOR_ENABLED` à mão**: `deploy/rtc.sh verificar` confere a imagem (e o ID do
+manifesto), a arquitetura, a revisão (mesmo commit do fiscal-api) e o código da Receita, e a prontidão numa
+calculadora temporária isolada, chamada com o cliente do próprio fiscal-api, sem tocar nos serviços.
+`deploy/rtc.sh habilitar` faz essa verificação e só então liga a calculadora e recria o fiscal-api, conferindo a
+sonda de dentro dele (se falhar, desliga sozinho). `deploy/rtc.sh desabilitar` recria o fiscal-api sem a
+sobreposição e remove o container: a tela responde "Calculadora indisponível — não habilitada" (503
+`RTC_DISABLED`) e descarta resultados anteriores. Nenhum dado de nota depende dela. Não executar downgrade de banco.
