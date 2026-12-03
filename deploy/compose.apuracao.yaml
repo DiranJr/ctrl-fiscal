@@ -1,0 +1,39 @@
+# Sobreposição OPCIONAL e DESLIGADA por padrão: conector da apuração assistida (CBS/IBS). Adicionar depois de
+# compose.yaml (e compose.prod.yaml). NÃO faz parte do pacote de produção nesta etapa: os conectores reais estão
+# bloqueados em código e a ativação depende de contrato confirmado, autorização e confirmação de outros consumidores
+# (ERP/contador). Sem banco próprio, sem porta publicada e sem rede de saída enquanto o real estiver bloqueado.
+# Segredos novos (gerar fora do repositório, como os demais):
+#   apuracao_cofre_chaves.txt          kid:base64(32 bytes)[,kid2:...]   (chaves AES-256-GCM do cofre do conector)
+#   internal_core_to_apuracao.txt      chave de serviço core-api → conector
+services:
+  apuracao-conector:
+    image: ctrlfiscal/apuracao-conector:${IMAGE_TAG:-dev}
+    build: {context: ./services, dockerfile: apuracao-conector/Dockerfile}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      APURACAO_SIMULADO_ENABLED: ${APURACAO_SIMULADO_ENABLED:-false}
+      APURACAO_COFRE_CHAVES_FILE: /run/secrets/apuracao_cofre_chaves
+      APURACAO_COFRE_CHAVE_ATUAL: ${APURACAO_COFRE_CHAVE_ATUAL:-}
+      INTERNAL_KEY_CORE_TO_APURACAO_FILE: /run/secrets/internal_core_to_apuracao
+    secrets: [apuracao_cofre_chaves, internal_core_to_apuracao]
+    networks: [backend]
+    deploy: {resources: {limits: {memory: 192m}}}
+  core-api:
+    environment:
+      APURACAO_CONECTOR_URL: http://apuracao-conector:8000
+      INTERNAL_KEY_CORE_TO_APURACAO_FILE: /run/secrets/internal_core_to_apuracao
+    secrets: [internal_core_to_apuracao]
+secrets:
+  apuracao_cofre_chaves:
+    file: ${SECRETS_DIR:-./secrets}/apuracao_cofre_chaves.txt
+  internal_core_to_apuracao:
+    file: ${SECRETS_DIR:-./secrets}/internal_core_to_apuracao.txt

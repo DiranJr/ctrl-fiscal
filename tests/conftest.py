@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-for sub in ("services/shared", "services/core-api", "services/fiscal-api", "services/fiscal-worker", "services/nfse-api"):
+for sub in ("services/shared", "services/core-api", "services/fiscal-api", "services/fiscal-worker", "services/nfse-api",
+            "services/apuracao-conector"):
     p = str(ROOT / sub)
     if p not in sys.path:
         sys.path.insert(0, p)

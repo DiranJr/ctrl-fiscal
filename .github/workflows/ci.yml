@@ -126,7 +126,7 @@ jobs:
       - name: Build
         run: |
           V="$(git rev-parse --short=12 HEAD)"
-          for s in core-api fiscal-api fiscal-worker nfse-api; do
+          for s in core-api fiscal-api fiscal-worker nfse-api apuracao-conector; do
             docker buildx build --load -f "services/$s/Dockerfile" -t "ctrlfiscal/$s:$V" services
           done
           for s in web painel-fiscal; do
