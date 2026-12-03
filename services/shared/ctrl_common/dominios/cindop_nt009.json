@@ -1,0 +1,203 @@
+{
+ "fonte": "anexovii-indop_ibscbs_v1-03-00-nt009.xlsx",
+ "sha256": "95f30a44ee94adeea57fb92f3a0337b1e62fdc106f393e73894087889be9e5aa",
+ "observacao": "NT 009 release 2 (produção restrita 24/11/2026; produção prevista 07/12/2026). indNFSe = S.",
+ "codigos": {
+  "010101": {
+   "tipo": "Bem Móvel Material",
+   "caracteristica": "Presencial, com retirada no estabelecimento do fornecedor",
+   "local_dfe": "Estabelecimento do fornecedor como o local da entrega ou disponibilização do bem ao destinatário",
+   "artigo": "Art. 11, I",
+   "local_incidencia": "Estabelecimento do Prestador/Fornecedor"
+  },
+  "010102": {
+   "tipo": "Bem Móvel Material",
+   "caracteristica": "Presencial, com retirada fora do estabelecimento do fornecedor",
+   "local_dfe": "Local da realização da operação e sua retirada",
+   "artigo": "Art. 11, I",
+   "local_incidencia": "Local da Prestação"
+  },
+  "010103": {
+   "tipo": "Bem Móvel Material",
+   "caracteristica": "Não presencial, com entrega ou disponibilização em endereço fornecido",
+   "local_dfe": "Endereço do destinatário fornecido para entrega ou disponibilização (assim considerado o destino final indicado pelo adquirente)",
+   "artigo": "Art. 11, I e §1º, I",
+   "local_incidencia": "Endereço do Destinatário"
+  },
+  "010106": {
+   "tipo": "Bem Móvel Material",
+   "caracteristica": "Locação de bem móvel material em aquisições realizadas de forma centralizada por contribuinte sujeito ao regime regular do IBS e da CBS que possui mais de um estabelecimento e que não estejam sujeitas a vedação à apropriação de créditos",
+   "local_dfe": "Local do domicílio principal do adquirente (estabelecimento matriz)",
+   "artigo": "Art. 11, I e §4º",
+   "local_incidencia": "Endereço do Tomador/Adquirente"
+  },
+  "020101": {
+   "tipo": "Operação com bem imóvel, bem móvel imaterial, inclusive direito, relacionada a bem imóvel",
+   "caracteristica": "Realização de operações com bem imóvel, bem imaterial, inclusive direito, relacionado a bem imóvel",
+   "local_dfe": "Localidade do imóvel",
+   "artigo": "Art. 11, II e §2º",
+   "local_incidencia": "Localidade do Imóvel"
+  },
+  "020102": {
+   "tipo": "Operação com bem imóvel, bem móvel imaterial, inclusive direito, relacionada a Bem Imóvel de Características Especiais (BICE)",
+   "caracteristica": "Realização de operações com bem imóvel, bem imaterial, inclusive direito, relacionado a bem imóvel de Características Especiais (BICE)",
+   "local_dfe": "Localidade do imóvel (BICE)",
+   "artigo": "Art. 11, II e §2º",
+   "local_incidencia": "Localidade do Imóvel"
+  },
+  "020201": {
+   "tipo": "Serviço prestado fisicamente sobre bem imóvel",
+   "caracteristica": "Execução de serviços diversos prestados fisicamente sobre bem imóvel",
+   "local_dfe": "Localidade do imóvel",
+   "artigo": "Art. 11, II e §2º",
+   "local_incidencia": "Localidade do Imóvel"
+  },
+  "020202": {
+   "tipo": "Serviço prestado fisicamente sobre bem imóvel",
+   "caracteristica": "Execução de serviços sobre Bens Imóveis de Características Especiais (BICE)",
+   "local_dfe": "Localidade do imóvel (BICE)",
+   "artigo": "Art. 11, II e §2º",
+   "local_incidencia": "Localidade do Imóvel"
+  },
+  "020301": {
+   "tipo": "Serviço de administração e intermediação de bem imóvel",
+   "caracteristica": "Execução dos serviços de administração e intermediação de bens imóveis",
+   "local_dfe": "Localidade do imóvel",
+   "artigo": "Art. 11, II e §2º",
+   "local_incidencia": "Localidade do Imóvel"
+  },
+  "020401": {
+   "tipo": "Serviços de locação, sublocação, arrendamento, direito de passagem ou permissão de uso, compartilhado ou não, de ferrovia, rodovia, postes, cabos, dutos e condutos de qualquer natureza (quando caracterize operação tributável pelo ISSQN)",
+   "caracteristica": "Execução de serviços sobre Bens Imóveis de Características Especiais (BICE)",
+   "local_dfe": "Localidade do imóvel (BICE)",
+   "artigo": "Art. 11, II e §2º",
+   "local_incidencia": "Localidade do Imóvel"
+  },
+  "030101": {
+   "tipo": "Serviço prestado fisicamente sobre a pessoa ou fruído presencialmente por pessoa física",
+   "caracteristica": "Execução de serviços diversos exclusivamente prestados fisicamente sobre a pessoa ou integralmente fruídos presencialmente por pessoa física",
+   "local_dfe": "Estabelecimento do fornecedor como local da prestação",
+   "artigo": "Art. 11, III",
+   "local_incidencia": "Estabelecimento do Prestador/Fornecedor"
+  },
+  "030102": {
+   "tipo": "Serviço prestado fisicamente sobre a pessoa ou fruído presencialmente por pessoa física",
+   "caracteristica": "Execução de serviços diversos exclusivamente prestados fisicamente sobre a pessoa ou integralmente fruídos presencialmente por pessoa física",
+   "local_dfe": "Local da prestação do serviço diverso do estabelecimento do fornecedor",
+   "artigo": "Art. 11, III",
+   "local_incidencia": "Local da Prestação"
+  },
+  "040101": {
+   "tipo": "Serviço de planejamento, organização e administração de feiras, exposições, congressos, espetáculos, exibições e congêneres",
+   "caracteristica": "Execução de serviços de planejamento, organização e administração de feiras, exposições, congressos, espetáculos, exibições e congêneres",
+   "local_dfe": "Local do evento a que se refere o serviço",
+   "artigo": "Art. 11, IV",
+   "local_incidencia": "Local do Evento"
+  },
+  "050101": {
+   "tipo": "Serviço prestado fisicamente sobre bem móvel material",
+   "caracteristica": "Execução de serviços diversos prestados fisicamente sobre bem móvel material",
+   "local_dfe": "Estabelecimento do fornecedor como local da prestação",
+   "artigo": "Art. 11, V",
+   "local_incidencia": "Estabelecimento do Prestador/Fornecedor"
+  },
+  "050102": {
+   "tipo": "Serviço prestado fisicamente sobre bem móvel material",
+   "caracteristica": "Execução de serviços diversos prestados fisicamente sobre bem móvel material",
+   "local_dfe": "Local da prestação do serviço diverso do estabelecimento do fornecedor",
+   "artigo": "Art. 11, V",
+   "local_incidencia": "Local da Prestação"
+  },
+  "050201": {
+   "tipo": "Serviços portuários",
+   "caracteristica": "Execução de serviços portuários",
+   "local_dfe": "Local do porto como local da prestação",
+   "artigo": "Art. 11, V",
+   "local_incidencia": "Local da Prestação"
+  },
+  "060101": {
+   "tipo": "Serviço de transporte de passageiros",
+   "caracteristica": "Execução de serviços de transporte de passageiros",
+   "local_dfe": "Local de início do transporte",
+   "artigo": "Art. 11, VI",
+   "local_incidencia": "Local da Prestação (Início do Transporte)"
+  },
+  "070101": {
+   "tipo": "Serviço de transporte de carga",
+   "caracteristica": "Execução de serviço de transporte de carga",
+   "local_dfe": "Endereço fornecido para entrega do bem",
+   "artigo": "Art. 11, VII",
+   "local_incidencia": "Local da Prestação"
+  },
+  "070102": {
+   "tipo": "Serviço de transporte de carga",
+   "caracteristica": "Execução de serviço de transporte de carga",
+   "local_dfe": "Local da retirada do bem",
+   "artigo": "Art. 11, VII",
+   "local_incidencia": "Local da Prestação (Local da Retirada)"
+  },
+  "100101": {
+   "tipo": "Cessão de espaço para prestação de serviços publicitários, em operações onerosas",
+   "caracteristica": "Realização de operações de cessão de espaço para prestação de serviços publicitários",
+   "local_dfe": "Local do domicílio principal do adquirente residente ou domiciliado no País. Nas aquisições indicadas no art. 11, §4º, II, considera-se domicílio principal do adquirente o estabelecimento matriz",
+   "artigo": "Art. 11, X, \"a\", 1 e §º 11",
+   "local_incidencia": "Endereço do Tomador/Adquirente"
+  },
+  "100102": {
+   "tipo": "Cessão de espaço para prestação de serviços publicitários, em operações onerosas",
+   "caracteristica": "Realização de operações de cessão de espaço para prestação de serviços publicitários",
+   "local_dfe": "Local do domicílio principal do destinatário residente ou domiciliado no País, caso o adquirente não seja residente ou domiciliado no País",
+   "artigo": "Art. 11, X, \"a\", 2 e §º11",
+   "local_incidencia": "Endereço do Destinatário"
+  },
+  "100201": {
+   "tipo": "Cessão de espaço para prestação de serviços publicitários, em operações não onerosas",
+   "caracteristica": "Realização de operações de cessão de espaço para prestação de serviços publicitários",
+   "local_dfe": "local do domicílio principal do destinatário residente ou domiciliado no País",
+   "artigo": "Art. 11, X, \"b\" e §º11",
+   "local_incidencia": "Endereço do Destinatário"
+  },
+  "100301": {
+   "tipo": "Demais serviços, em operações onerosas",
+   "caracteristica": "Execução dos demais serviços em operações não especificadas em outros indicadores ou, nos serviços de que trata o inc. III do art. 11, esses sejam, ainda que parcialmente, prestados à distância",
+   "local_dfe": "Local do domicílio principal do adquirente residente ou domiciliado no País. Nas aquisições indicadas no art. 11, §4º, II, considera-se domicílio principal do adquirente o estabelecimento matriz",
+   "artigo": "Art. 11, X, \"a\", 1 e §§4º, II e 5º",
+   "local_incidencia": "Endereço do Tomador/Adquirente"
+  },
+  "100302": {
+   "tipo": "Demais serviços, em operações onerosas",
+   "caracteristica": "Execução dos demais serviços em operações não especificadas em outros indicadores ou, nos serviços de que trata o inc. III do art. 11, esses sejam, ainda que parcialmente, prestados à distância",
+   "local_dfe": "Local do domicílio principal do destinatário residente ou domiciliado no País, caso o adquirente não seja residente ou domiciliado no País",
+   "artigo": "Art. 11, X, \"a\", 2 e §º5",
+   "local_incidencia": "Endereço do Destinatário"
+  },
+  "100401": {
+   "tipo": "Demais serviços, em operações não onerosas",
+   "caracteristica": "Execução dos demais serviços em operações não especificadas em outros indicadores ou, nos serviços de que tratam o inc. III, estes sejam, ainda que parcialmente, prestados à distância",
+   "local_dfe": "local do domicílio principal do destinatário residente ou domiciliado no País",
+   "artigo": "Art. 11, X, \"b\" e §º5",
+   "local_incidencia": "Endereço do Destinatário"
+  },
+  "100501": {
+   "tipo": "Demais bens, em operações onerosas",
+   "caracteristica": "Realização de demais operações com bens não especificadas em outros indicadores",
+   "local_dfe": "Local do domicílio principal do adquirente residente ou domiciliado no País. Nas aquisições indicadas no art. 11, §4º, II, considera-se domicílio principal do adquirente o estabelecimento matriz",
+   "artigo": "Art. 11, X, \"a\", 1 e §4º, II",
+   "local_incidencia": "Endereço do Tomador/Adquirente"
+  },
+  "100502": {
+   "tipo": "Demais bens, em operações onerosas",
+   "caracteristica": "Realização de demais operações com bens não especificadas em outros indicadores",
+   "local_dfe": "Local do domicílio principal do destinatário residente ou domiciliado no País, caso o adquirente não seja residente ou domiciliado no País",
+   "artigo": "Art. 11, X, \"a\", 2",
+   "local_incidencia": "Endereço do Destinatário"
+  },
+  "100601": {
+   "tipo": "Demais bens, em operações não onerosas",
+   "caracteristica": "Realização de demais operações com bens não especificadas em outros indicadores",
+   "local_dfe": "local do domicílio principal do destinatário residente ou domiciliado no País",
+   "artigo": "Art. 11, X, \"b\"",
+   "local_incidencia": "Endereço do Destinatário"
+  }
+ }
+}

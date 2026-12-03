@@ -1,0 +1,109 @@
+{
+  "obtido_em": "2026-12-03",
+  "obtido_por": "download direto do portal gov.br/nfse (sem autenticação)",
+  "observacoes": [
+    "XSD de PRODUÇÃO para os releases da NT 009 não publicado até 03/12/2026: o pacote de produção restrita 20261124 (releases 1 e 2) é o contrato publicado mais recente da nova estrutura.",
+    "Release 3 (condomínios, série da DPS na chave da NFS-e, emitRepres) sem XSD publicado: estrutura não implementada; só a composição da chave descrita na NT 009 v1.02, item 2.17.",
+    "A versão do leiaute continua 1.01 nos dois pacotes: a estrutura muda sem mudar o atributo versao."
+  ],
+  "arquivos": [
+    {
+      "arquivo": "arquivos/esquemas-xsd-producao-restrita-20261124.zip",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/esquemas-xsd-producao-restrita-20261124.zip",
+      "status": 200,
+      "bytes": 39728,
+      "sha256": "1ca83c1a7929f6d5684c9a17700fe3d3a375e4ea12b7ccb832bfc369768902c0",
+      "xsd_sha256": {
+        "CNC_v1.00.xsd": "7032188bb6f137d52b16512583b739a361e6b1434c42cb539a29b8efa32f8321",
+        "DPS_v1.01.xsd": "fe45e5250a48e519aba89fc6a472863b8e602ed957778fb64692804933a00d0c",
+        "evento_v1.01.xsd": "986d0a1c4d27454f712169849aa7c2380aaa4560bd9c920e0ff03ba6599ae28b",
+        "NFSe_v1.01.xsd": "af0bd2d8c50acba3d9c3f3f515426eca083b3f66e3211ce8dd48a7cf101818b8",
+        "pedRegEvento_v1.01.xsd": "e90b6816d29cca0bd5ed8f86ad98d3b7b0d8bbfc11a7583e6ff8f98170fd4009",
+        "tiposCnc_v1.00.xsd": "af606b7317824fa8fa7ad8e44bac2ad8530cd5d162ebcdec647205473c41d525",
+        "tiposComplexos_v1.01.xsd": "3e72f4d443dfefb6c9eb97c97719261e2c0bba7a1542193729a1799ac3abdb96",
+        "tiposEventos_v1.01.xsd": "1b32bea21089dc232d78b62d805e9c07382f440d4e0ea2cb3fb6b82ebde68c11",
+        "tiposSimples_v1.01.xsd": "e20074f552b2000227adcc89492ed9485b776ea96695b693444001d70c441e0c",
+        "xmldsig-core-schema.xsd": "8c9792a056aedcadfc95bf16f2d7448a35da40df71533e20aea37d0329980c48"
+      }
+    },
+    {
+      "arquivo": "arquivos/anexo_i-sefin_adn-dps_nfse-snnfse_prodrest-v1-01-20261124.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_i-sefin_adn-dps_nfse-snnfse_prodrest-v1-01-20261124.xlsx",
+      "status": 200,
+      "bytes": 245045,
+      "sha256": "cf4d1d36daae5600060db2b36d9a84a703aa209cb099a0abbd7d3793c3e7e928"
+    },
+    {
+      "arquivo": "arquivos/anexo_ii-sefin_adn-pedregevt_evt-snnfse_prodrest-v1-01-20261020.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_ii-sefin_adn-pedregevt_evt-snnfse_prodrest-v1-01-20261020.xlsx",
+      "status": 200,
+      "bytes": 56517,
+      "sha256": "6e0660d18def5dc674923f0e2f3731ada5bdbfac966f1dc615c090104d28688d"
+    },
+    {
+      "arquivo": "arquivos/anexovi-leiautesrn_rtc_ibscbs-v1-04-02-nt009.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-04-02-nt009.xlsx",
+      "status": 200,
+      "bytes": 297879,
+      "sha256": "5c585d80f6c789bd0180131ae526829ced4a4833d89c7d0c323be8965c319697"
+    },
+    {
+      "arquivo": "arquivos/anexovii-indop_ibscbs_v1-03-00-nt009.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovii-indop_ibscbs_v1-03-00-nt009.xlsx",
+      "status": 200,
+      "bytes": 27475,
+      "sha256": "95f30a44ee94adeea57fb92f3a0337b1e62fdc106f393e73894087889be9e5aa"
+    },
+    {
+      "arquivo": "arquivos/nt-009-se-cgnfse-v1-02.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-009-se-cgnfse-v1-02.pdf",
+      "status": 200,
+      "bytes": 733215,
+      "sha256": "1f68683881d15ec09af01a786ed52861dad0af18d5878665d23d082a5f75a3b0"
+    },
+    {
+      "arquivo": "arquivos/anexo-c-indop-ibscbs-snnfse-v1.01.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-c-indop-ibscbs-snnfse-v1.01.xlsx",
+      "status": 200,
+      "bytes": 13746,
+      "sha256": "f59f066c5c3584ac26cc07d9b23f9fb6713e4bc9212b5e37fededf9244f29d15"
+    }
+  ],
+  "paginas": [
+    {
+      "arquivo": "paginas/noticia-release-2-cronograma.html",
+      "url": "https://www.gov.br/nfse/pt-br/noticias/cgnfs-e-informa-disponibilizado-no-ambiente-de-testes-o-release-2-das-evolucoes-da-nota-tecnica-009",
+      "bytes": 99734,
+      "sha256": "6a317b2bd211683378f29f8cd47e536286da151b4dee8e32938417d62475e9b2",
+      "conteudo": "Publicada 25/11/2026 15h47, atualizada 27/11/2026 16h30: cronograma — releases 1 e 2 em produção 07/12/2026; release 3 07/12/2026 (produção restrita e produção); release 4 24/12/2026."
+    },
+    {
+      "arquivo": "paginas/atualizacoes-e-implantacoes.html",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/atualizacoes-e-implantacoes",
+      "bytes": 100974,
+      "sha256": "575c21ac73166acf6b68c54ff9cdbf302244e46b9d9f576489f43d2d760fb50e",
+      "conteudo": "Atualizada 27/11/2026 17h14: produção restrita 20/10 (release 1), 25/11 (release 2), 27/11 (calculadora: cIndOp v1.03.00 e alíquota CBS 2027 antecipadas)."
+    },
+    {
+      "arquivo": "paginas/producao-restrita.html",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita",
+      "bytes": 91440,
+      "sha256": "bc5c623eca21cb3b413fa12e7500c4eeb5cd8e6b86bbdaf76ad992558b78bfe5",
+      "conteudo": "Pacotes vigentes da produção restrita (XSD e Anexo I 20261124; Anexo II 20261020)."
+    },
+    {
+      "arquivo": "paginas/documentacao-atual.html",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "bytes": 92775,
+      "sha256": "64702e2c141ba03016d77d169a52697a02f71322889da8d65c428b28403671c6",
+      "conteudo": "Pacotes vigentes da produção (XSD e Anexo I 20260209)."
+    },
+    {
+      "arquivo": "paginas/rtc.html",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "bytes": 98716,
+      "sha256": "9705b8523c28ef601cf6c791337394b09142a49d2d0c11f84bce4bed7d9eaf2a",
+      "conteudo": "NT 009 v1.02, Anexo VI v1.04.02 e Anexo VII v1.03.00."
+    }
+  ]
+}
