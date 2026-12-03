@@ -10,7 +10,9 @@
 #   ETIQUETA   da imagem ctrlfiscal/rtc-calculator (padrão: VERSAO_RTC_CALCULATOR ou VERSAO do .env).
 #
 #   verificar  NÃO altera os serviços em execução. Confere (1) a imagem carregada e, se o manifesto do pacote
-#              estiver em $PACOTES_DIR, o mesmo ID; (2) a arquitetura da VPS; (3) a revisão: rótulo OCI igual ao do
+#              estiver em $PACOTES_DIR, a mesma configuração (id=: o ID no armazenamento clássico do Docker; no
+#              armazenamento containerd o ID é o digest do manifesto OCI, e a configuração que ele aponta é lida
+#              do próprio daemon); (2) a arquitetura da VPS; (3) a revisão: rótulo OCI igual ao do
 #              fiscal-api que vai usá-la (mesmo commit) e rótulo da Receita igual a $RTC_REVISAO_OFICIAL;
 #              (4) a prontidão: sobe a imagem num container TEMPORÁRIO, numa rede interna temporária, com as
 #              mesmas restrições do Compose, e chama a calculadora a partir da imagem do fiscal-api, com o mesmo
@@ -36,13 +38,33 @@ URL_INTERNA="http://rtc-calculator:8080/api/calculadora"
 FISCAL_API="${PROJETO}-fiscal-api-1"
 RTC_CONTAINER="${PROJETO}-rtc-calculator-1"
 
-uso() { sed -n '2,30p' "$0"; exit "${1:-0}"; }
+uso() { sed -n '2,32p' "$0"; exit "${1:-0}"; }
 exigir_root() { [[ "$(id -u)" -eq 0 || -n "${CTRL_VALIDACAO_ISOLADA:-}" ]] || morrer "execute como root (sudo)"; }
 etiqueta_padrao() { env_valor VERSAO_RTC_CALCULATOR "$(env_valor VERSAO)"; }
 
 registrar_verificacao() {
   install -d -m 700 "$ESTADO_DIR"
   printf '%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$2" "$3" >> "$ESTADO_DIR/rtc-verificacoes.tsv"
+}
+
+# Digest da configuração apontada pelo manifesto OCI cujo digest é o ID ($2) da imagem $1, lido do próprio daemon
+# (docker save). No armazenamento containerd (padrão nas instalações novas do Docker 29) o ID de uma imagem é o
+# digest do seu manifesto, não o da configuração gravado em id= pelo empacotar-imagens.sh. Só aceita um blob cujo
+# sha256 é o próprio ID e que seja um manifesto de imagem (config + layers, sem "manifests" de índice).
+configuracao_do_manifesto() {
+  local img="$1" id="$2" hex tmp blob cfg
+  [[ "$id" =~ ^sha256:([0-9a-f]{64})$ ]] || return 1
+  hex="${BASH_REMATCH[1]}"
+  tmp="$(mktemp)"
+  if ! docker save "$img" | tar -xOf - "blobs/sha256/$hex" > "$tmp" 2>/dev/null \
+     || [[ "$(sha256sum < "$tmp" | cut -d' ' -f1)" != "$hex" ]]; then
+    rm -f "$tmp"; return 1
+  fi
+  blob="$(tr -d ' \t\r\n' < "$tmp")"; rm -f "$tmp"
+  [[ "$blob" == *'"config":{'* && "$blob" == *'"layers":['* && "$blob" != *'"manifests":['* ]] || return 1
+  cfg="$(printf '%s' "$blob" | grep -oE '"config":\{[^}]*\}' | grep -oE 'sha256:[0-9a-f]{64}' | head -n 1)"
+  [[ -n "$cfg" ]] || return 1
+  printf '%s\n' "$cfg"
 }
 
 # Se a calculadora está ligada para o fiscal-api, avaliado DENTRO do container com a mesma função da aplicação.
@@ -62,7 +84,7 @@ verificar() {
   done
   tag="${tag:-$(etiqueta_padrao)}"
   [[ -n "$tag" ]] || morrer "sem etiqueta: informe-a ou defina VERSAO no .env"
-  local img="ctrlfiscal/rtc-calculator:$tag" id arq rev oficial manif esperado
+  local img="ctrlfiscal/rtc-calculator:$tag" id arq rev oficial manif esperado cfg
   msg "verificando $img"
 
   # 1. imagem
@@ -71,8 +93,14 @@ verificar() {
   if [[ -f "$manif" ]]; then
     esperado="$(grep -E "^imagem=$img " "$manif" | sed -E 's/.* id=([^ ]+).*/\1/' || true)"
     [[ -n "$esperado" ]] || morrer "o manifesto $manif não lista $img"
-    [[ "$esperado" == "$id" ]] || morrer "ID de $img ($id) difere do manifesto do pacote ($esperado)"
-    msg "  imagem: $id (confere com $manif)"
+    if [[ "$esperado" == "$id" ]]; then
+      msg "  imagem: $id (confere com $manif)"
+    else
+      cfg="$(configuracao_do_manifesto "$img" "$id")" || \
+        morrer "ID de $img ($id) difere do manifesto do pacote ($esperado) e não é um manifesto OCI de imagem"
+      [[ "$cfg" == "$esperado" ]] || morrer "configuração de $img ($cfg, manifesto OCI $id) difere do manifesto do pacote ($esperado)"
+      msg "  imagem: configuração $cfg (confere com $manif); ID $id = digest do manifesto OCI dessa configuração"
+    fi
   else
     msg "  imagem: $id (manifesto $manif não encontrado: ID não comparado)"
   fi
