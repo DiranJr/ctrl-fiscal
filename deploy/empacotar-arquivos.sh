@@ -21,7 +21,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/comum.sh"
 
 # Arquivos da implantação que podem mudar entre versões (o resto da árvore não é usado na VPS).
 ARQUIVOS=(
-  deploy/comum.sh deploy/implantar.sh deploy/rollback.sh deploy/versoes.sh deploy/rtc.sh deploy/rtc-sonda.py
+  deploy/comum.sh deploy/implantar.sh deploy/rollback.sh deploy/versoes.sh deploy/conferir-fila.sh deploy/rtc.sh deploy/rtc-sonda.py
   deploy/compose.prod.yaml deploy/compose.rtc.yaml deploy/env.producao.exemplo
   deploy/empacotar-imagens.sh deploy/empacotar-arquivos.sh deploy/instalar-arquivos.sh
   deploy/rtc/Dockerfile deploy/rtc/LICENSE.receitafederal

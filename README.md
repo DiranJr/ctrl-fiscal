@@ -240,6 +240,7 @@ manual do Nginx, depois de `nginx -t`).
 | `implantar.sh` | Implantação manual: confere porta/Nginx/segredos, **registra as versões instaladas**, confere o SHA-256 e carrega o pacote, **confere as migrações antes de agir**, verifica a calculadora RTC (se ligada), faz backup cifrado, migrações, gatilhos de auditoria, sobe e verifica a saúde. |
 | `versoes.sh` | Registro do que está **efetivamente** em execução (ID de cada imagem, revisão, arquitetura, revisão Alembic de cada banco, `VERSAO*` do `.env`), conferência de migrações e restauração de **cada serviço à sua própria imagem anterior**. |
 | `rollback.sh` | Rollback por serviço a partir do registro gravado antes da última implantação (`versoes.sh restaurar`); recusa se o banco tiver migrações que a imagem antiga não conhece. |
+| `conferir-fila.sh` | Conferência **somente leitura** da fila e dos envios pendentes (em processamento, com resultado incerto, agendados, transmissões anteriores à nfse 0005), para a troca manual da estrutura da DPS e para o rollback. Não cancela nem reenvia nada. |
 | `rtc.sh` / `rtc-sonda.py` | Calculadora RTC: `verificar` (imagem, arquitetura, revisões e prontidão, sem tocar nos serviços), `habilitar` e `desabilitar`. |
 | `empacotar-arquivos.sh` / `instalar-arquivos.sh` | Pacote dos arquivos de implantação de um commit (com somas e versões conhecidas) e instalador que confere cada arquivo antes de substituir, guarda os originais e permite desfazer. |
 | `backup-criptografado.sh` / `restaurar-verificado.sh` | Backup cifrado com chave pública e restauração verificada em MySQL temporário. |
@@ -300,8 +301,13 @@ descende da cabeça da imagem e lista as migrações à frente antes da confirma
 em uso, rascunhos excluídos voltam a aparecer e só o SUPER_ADMIN cria workspaces. Não use `alembic downgrade`.
 
 Migração nfse **0005** (NT 009: tentativas de envio com o XML assinado de cada transmissão) só cria a tabela
-`submission_attempts`: a versão anterior do `nfse-api` a ignora e funciona com o banco migrado (voltar com
-`--aceitar-banco-a-frente`; as tentativas gravadas ficam preservadas). Voltar a imagem **não** volta o leiaute
+`submission_attempts` e nela registra, para cada envio ainda sem resultado final que já tinha sido transmitido,
+uma linha por transmissão (estrutura ANTIGO, resultado desconhecido, `ANTERIOR_A_0005`, sem XML, que a versão
+anterior não guardava): depois da troca para NT009 esses envios só são consultados, nunca remontados nem reenviados.
+As tabelas existentes não mudam; a versão anterior do `nfse-api` não conhece a tabela nova e funciona com o banco
+migrado. Confirme isso antes de voltar com `--aceitar-banco-a-frente` (as tentativas gravadas ficam preservadas,
+mas transmissões feitas pela imagem anterior nesse intervalo não ganham linha; `deploy/conferir-fila.sh` as
+mostra como `SEM_REGISTRO`). A opção só trata da compatibilidade do banco. Voltar a imagem **não** volta o leiaute
 aceito pelo Sistema Nacional: depois que o órgão implantar a NT 009 em produção, a imagem anterior só monta a
 estrutura antiga, que o servidor provavelmente recusará por esquema (E1235; inferido do XSD, ainda não
 confirmado no servidor oficial). Nesse caso o caminho é corrigir para frente.
