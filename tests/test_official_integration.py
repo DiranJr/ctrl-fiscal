@@ -121,6 +121,10 @@ class FakeGov:
                                                         "complemento": "cTribNac"}]})
         if mode == "403":
             return httpx.Response(403, json={"erros": [{"codigo": "E1235", "descricao": "Certificado não autorizado."}]})
+        if mode == "400_schema":  # Anexo I, RN_RECEP_DPS: E1235 = falha no esquema XML do DF-e
+            return httpx.Response(400, json={"erros": [{"codigo": "E1235", "descricao": "Falha no esquema XML do DF-e."}]})
+        if mode == "500_sem_aceite":  # falha antes de a Sefin registrar a DPS: a consulta por Id não a encontra
+            return httpx.Response(500, json={"erros": [{"codigo": "E9999", "descricao": "Erro interno."}]})
         root = etree.fromstring(dps)
         inf = root.find(f"{NS}infDPS")
         dps_id = inf.get("Id")
@@ -157,8 +161,10 @@ class FakeGov:
         inf_nfse = nfse.find(f"{NS}infNFSe")
         inf_nfse.remove(inf_nfse.find(f"{NS}DPS"))
         inf_nfse.append(dps_root)
-        v_serv, d_inc, d_con, v_dr = (v("valores/vServPrest/vServ"), v("valores/vDescCondIncond/vDescIncond"),
-                                      v("valores/vDescCondIncond/vDescCond"), v("valores/vDedRed/vDR"))
+        # Dedução da BC do ISSQN: vDedRed/vDR (antes) ou vAjusteBC/vAjusteBCISSQN (NT 009) — um ou outro, nunca os dois.
+        v_serv, d_inc, d_con = (v("valores/vServPrest/vServ"), v("valores/vDescCondIncond/vDescIncond"),
+                                v("valores/vDescCondIncond/vDescCond"))
+        v_dr = v("valores/vDedRed/vDR") + v("valores/vAjusteBC/vAjusteBCISSQN")
         aliq = dps_root.findtext(f"{NS}infDPS/{NS}valores/{NS}trib/{NS}tribMun/{NS}pAliq") or self.aliquota_parametrizada
         v_bc = v_serv - d_inc - v_dr
         v_iss = (v_bc * Decimal(aliq) / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
@@ -376,9 +382,24 @@ def test_official_emission_stores_returned_xml(ostack, real, gov):
 
     sent = gov.posted_dps[0]
     assert verify_enveloped(sent)
-    dps.validar_xsd(sent, "restricted")
+    from nfse_api.leiaute import LEIAUTES, NT009
+
+    # Produção restrita já opera a NT 009 (releases 1 e 2): estrutura nova, validada no XSD 20261124.
+    dps.validar_xsd(sent, "restricted", LEIAUTES[NT009])
     inf = etree.fromstring(sent).find(f"{NS}infDPS")
     assert inf.get("Id") == item["dps_id"] and inf.findtext(f"{NS}serie") == "1" and inf.findtext(f"{NS}tpAmb") == "2"
+    assert inf.findtext(f"{NS}finNFSe") == "0" and inf.findtext(f"{NS}indDest") == "0"
+    # Tentativa registrada ANTES do POST com o XML assinado exatamente como saiu.
+    import gzip
+    import hashlib
+
+    from nfse_api.models import SubmissionAttempt
+    from sqlalchemy import select
+
+    with ostack.nfse_sessions() as s:
+        tent = s.scalars(select(SubmissionAttempt)).all()
+    assert len(tent) == 1 and tent[0].leiaute == NT009 and tent[0].outcome == "AUTHORIZED"
+    assert gzip.decompress(tent[0].xml_gz) == sent and tent[0].xml_sha256 == hashlib.sha256(sent).hexdigest()
     docs = ostack.fiscal.get(f"{F}/{real['id']}/documents", headers=real["h"], params={"direction": "ISSUED", "environment": "restricted"}).json()
     assert docs["total"] == 1 and docs["items"][0]["simulated"] is False
     doc = docs["items"][0]

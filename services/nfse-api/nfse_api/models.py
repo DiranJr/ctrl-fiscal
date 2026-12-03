@@ -71,6 +71,28 @@ class Submission(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
+class SubmissionAttempt(Base):
+    """Uma transmissão de um envio: XML ASSINADO enviado (gzip), estrutura da DPS e resultado. Gravada antes do POST."""
+
+    __tablename__ = "submission_attempts"
+    __table_args__ = (UniqueConstraint("submission_id", "attempt", name="uq_submission_attempt"),
+                      Index("ix_submission_attempts_dps", "environment", "dps_id"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    submission_id: Mapped[str] = mapped_column(String(36))
+    attempt: Mapped[int] = mapped_column(Integer)
+    environment: Mapped[str] = mapped_column(String(16))
+    dps_id: Mapped[str] = mapped_column(String(60))
+    leiaute: Mapped[str] = mapped_column(String(16))  # ANTIGO | NT009 (nfse_api/leiaute.py)
+    dh_emi: Mapped[str] = mapped_column(String(40))
+    xml_sha256: Mapped[str] = mapped_column(String(64))
+    xml_gz: Mapped[bytes] = mapped_column(Blob)
+    certificate_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
 class MockAuthorityRecord(Base):
     """'Autoridade' SIMULADA do ambiente mock. Nunca representa NFS-e real."""
 

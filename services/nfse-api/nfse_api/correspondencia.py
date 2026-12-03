@@ -13,6 +13,7 @@ from decimal import Decimal, InvalidOperation
 from lxml import etree
 
 from . import dps as dps_mod
+from .leiaute import ANTIGO, LEIAUTES, NT009
 
 NS = "{http://www.sped.fazenda.gov.br/nfse}"
 # Campos comparados (caminhos relativos a infDPS).
@@ -55,14 +56,20 @@ def campos(inf) -> dict[str, str | None]:  # noqa: ANN001
 
 
 def referencia(payload: dict, environment: str, dps: dict) -> dict[str, str | None] | None:
-    """Campos da DPS que este envio transmite (mesmo construtor do envio). None se não for possível montar."""
-    try:
-        montada = dps_mod.montar(payload, environment=environment, serie=dps["series"], numero=int(dps["number"]),
-                                 agora=datetime.now(timezone.utc))
-        inf = etree.fromstring(montada.xml, etree.XMLParser(**_PARSER)).find(f"{NS}infDPS")
-    except Exception:  # noqa: BLE001 - sem referência confiável, a nota encontrada não é vinculada
-        return None
-    return campos(inf) if inf is not None else None
+    """Campos da DPS que este envio transmite (mesmo construtor do envio). None se não for possível montar.
+
+    Os campos comparados têm o mesmo caminho nas duas estruturas (ANTIGO e NT009); a referência é montada na primeira
+    estrutura que aceitar o snapshot (ex.: cIndOp que só existe na tabela da NT 009)."""
+    for lt in (LEIAUTES[ANTIGO], LEIAUTES[NT009]):
+        try:
+            montada = dps_mod.montar(payload, environment=environment, serie=dps["series"], numero=int(dps["number"]),
+                                     agora=datetime.now(timezone.utc), leiaute=lt)
+            inf = etree.fromstring(montada.xml, etree.XMLParser(**_PARSER)).find(f"{NS}infDPS")
+        except Exception:  # noqa: BLE001, S112 - tenta a outra estrutura; sem nenhuma, a nota não é vinculada
+            continue
+        if inf is not None:
+            return campos(inf)
+    return None
 
 
 def conferir(nfse_xml: bytes | None, ref: dict[str, str | None] | None) -> tuple[str, list[str]]:

@@ -304,7 +304,12 @@ class OfficialProvider:
                                 "referência não é enviada)."}]
         return []
 
-    def submit_dps(self, company: CompanyContext, dps: dict, payload: dict) -> SubmitOutcome:
+    def leiaute(self, agora: datetime | None = None):  # noqa: ANN201
+        """Estrutura da DPS em uso neste ambiente no instante informado (nfse_api/leiaute.py)."""
+        return self.settings.leiaute.para(self.environment, agora or self.clock.now())
+
+    def submit_dps(self, company: CompanyContext, dps: dict, payload: dict, on_signed=None) -> SubmitOutcome:  # noqa: ANN001
+        """on_signed(xml_assinado, leiaute, dh_emi): chamado ANTES do POST para preservar o XML de cada tentativa."""
         self.check_ready(company, "submit")
         regra_paliq = self._paliq_conforme_convenio(company, payload)
         if regra_paliq:
@@ -316,9 +321,11 @@ class OfficialProvider:
         zona = ZoneInfo(((payload.get("company") or {}).get("timezone")) or "America/Sao_Paulo")
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", sd) and sd > agora.astimezone(zona).date().isoformat():
             raise TransmissionNotSent("DCOMPET_POSTERIOR_A_DHEMI")
+        # Estrutura escolhida no instante do envio (relógio oficial), nunca pela dCompet nem pelo atributo versao.
+        lt = self.leiaute(agora)
         try:
             montada = dps_mod.montar(payload, environment=self.environment, serie=dps["series"], numero=int(dps["number"]),
-                                     agora=agora)
+                                     agora=agora, leiaute=lt)
         except dps_mod.DpsIncompleta as exc:
             return SubmitOutcome(state="REJECTED", errors=[{"code": f"LOCAL_{f['codigo']}", "message": f"{f['campo']}: {f['mensagem']}"}
                                                            for f in exc.faltas])
@@ -328,7 +335,9 @@ class OfficialProvider:
             raise ProviderBlocked("BLOCKED", "DPS_ID_MISMATCH", "Id DPS reservado difere do Id calculado pelo leiaute.")
         _, key, cert, _ = self._material(company)
         signed = sign_enveloped(montada.xml, key, cert.public_bytes(serialization.Encoding.DER))
-        dps_mod.validar_xsd(signed, self.environment)
+        dps_mod.validar_xsd(signed, self.environment, lt)
+        if on_signed is not None:
+            on_signed(signed, lt.codigo, montada.dh_emi)  # gravado e confirmado antes de qualquer byte sair
         body = {"dpsXmlGZipB64": base64.b64encode(gzip.compress(signed)).decode()}
         try:
             r = self._transport(company, "sefin").request("POST", "/nfse", json=body, idempotent=False)
@@ -343,8 +352,14 @@ class OfficialProvider:
                                  authorized_at=_dt(data.get("dataHoraProcessamento")), nfse_xml=xml,
                                  alerts=_errors({"erros": data.get("alertas") or []}))
         if r.status == 400:
-            return SubmitOutcome(state="REJECTED", errors=_errors(data) or [{"code": "HTTP_400", "message": "Rejeitada"}],
-                                 official_rejection=True)
+            errs = _errors(data) or [{"code": "HTTP_400", "message": "Rejeitada"}]
+            if any(e.get("code") == "E1235" for e in errs):
+                # Falha de schema no servidor: a estrutura enviada não é a que o ambiente aceita neste momento.
+                errs.append({"code": "LOCAL_LEIAUTE", "message": (
+                    f"A DPS foi montada na estrutura {lt.codigo} ({self.environment}) e o servidor recusou o schema "
+                    "(E1235). Confira se o órgão já implantou (ou ainda não implantou) a NT 009 neste ambiente e "
+                    "ajuste NFSE_LEIAUTE_* antes de emitir de novo. Nenhuma NFS-e foi gerada por este envio.")})
+            return SubmitOutcome(state="REJECTED", errors=errs, official_rejection=True)
         if r.status == 403:
             errs = _errors(data)
             raise ProviderBlocked("BLOCKED", "CERT_REJECTED_BY_SEFIN",

@@ -222,7 +222,7 @@ def test_conector_nao_registra_recusa_quando_a_dps_ja_existe():
         def check_ready(self, *a):  # noqa: ANN002, ANN202
             return None
 
-        def submit_dps(self, *a):  # noqa: ANN002, ANN202
+        def submit_dps(self, *a, **k):  # noqa: ANN002, ANN003, ANN202
             return SubmitOutcome(state="REJECTED", errors=[{"code": "E0014", "message": "DPS já processada"}],
                                  official_rejection=True)
 

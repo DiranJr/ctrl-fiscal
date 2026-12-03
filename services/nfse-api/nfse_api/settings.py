@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 from ctrl_common.config import ConfigError, database_url, env, env_bool, env_int, secret
 
+from .leiaute import ANTIGO, NT009, SelecaoLeiaute, ler_instante
+
 
 @dataclass
 class NfseSettings:
@@ -28,6 +30,8 @@ class NfseSettings:
     http_timeout_seconds: float = 30.0
     max_response_bytes: int = 10 * 1024 * 1024
     sending_lease_seconds: int = 300
+    # Estrutura da DPS por ambiente (nfse_api/leiaute.py): produção só muda por decisão explícita da operação.
+    leiaute: SelecaoLeiaute = field(default_factory=SelecaoLeiaute)
 
     def validate(self) -> None:
         if self.app_env not in ("development", "test", "production"):
@@ -39,6 +43,7 @@ class NfseSettings:
         if self.app_env != "test" and (self.revocation_mode != "online" or self.trust_roots_pem is not None
                                        or self.trust_intermediates_pem is not None):
             raise ConfigError("Âncoras de teste e revogação desligada só são permitidas com APP_ENV=test")
+        self.leiaute.validate()
 
     def icp_validator(self):  # noqa: ANN201
         from .icp import IcpValidator
@@ -68,6 +73,11 @@ class NfseSettings:
             production_emission_enabled=env_bool("NFSE_PRODUCTION_EMISSION_ENABLED", False),
             mock_enabled=env_bool("NFSE_MOCK_ENABLED", False),
             mock_page_size=env_int("NFSE_MOCK_PAGE_SIZE", 3),
+            leiaute=SelecaoLeiaute(
+                restricted=(env("NFSE_LEIAUTE_RESTRICTED", NT009) or NT009).strip().upper(),
+                production=(env("NFSE_LEIAUTE_PRODUCTION", ANTIGO) or ANTIGO).strip().upper(),
+                production_nt009_desde=ler_instante(env("NFSE_LEIAUTE_PRODUCTION_NT009_DESDE", "")),
+            ),
         )
         s.validate()
         return s

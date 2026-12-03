@@ -6,11 +6,14 @@
 - Timeout após envio => UNCERTAIN; nova chamada reconcilia (consulta por DPS)
   ANTES de qualquer reenvio. Só reenvia quando a consulta confirma ausência.
 - Eventos do emitente (cancelamento/análise fiscal): ledger próprio em service_eventos.py.
+- Cada transmissão grava uma tentativa (submission_attempts) com o XML ASSINADO e a estrutura da DPS ANTES do POST;
+  a DPS é montada no instante do envio (estrutura do ambiente naquele instante) e nunca reaproveitada às cegas.
 """
 from __future__ import annotations
 
 import base64
 import gzip
+import hashlib
 import logging
 from datetime import timedelta
 
@@ -22,7 +25,7 @@ from ctrl_common.clock import Clock
 from ctrl_common.problems import ProblemError
 
 from . import correspondencia
-from .models import Submission
+from .models import Submission, SubmissionAttempt
 from .providers.base import (
     CompanyContext,
     NfseProvider,
@@ -35,7 +38,13 @@ log = logging.getLogger("ctrl.nfse")
 FINAL = ("AUTHORIZED", "REJECTED")
 
 
-def submission_out(row: Submission) -> dict:
+def tentativa_out(t: SubmissionAttempt) -> dict:
+    return {"attempt": t.attempt, "layout": t.leiaute, "dh_emi": t.dh_emi, "xml_sha256": t.xml_sha256,
+            "certificate_fingerprint": t.certificate_fingerprint, "outcome": t.outcome, "error_code": t.error_code,
+            "started_at": t.created_at.isoformat(), "finished_at": t.finished_at.isoformat() if t.finished_at else None}
+
+
+def submission_out(row: Submission, tentativas: list[SubmissionAttempt] | None = None) -> dict:
     return {
         "submission_id": row.id,
         "dps_id": row.dps_id,
@@ -49,6 +58,7 @@ def submission_out(row: Submission) -> dict:
         "errors": row.errors or [],
         "error": {"code": row.last_error_code, "message": _messages.get(row.last_error_code or "", "")}
         if row.last_error_code else None,
+        **({"attempts": [tentativa_out(t) for t in tentativas]} if tentativas is not None else {}),
     }
 
 
@@ -59,7 +69,15 @@ _messages = {
                              "nova consulta conferirá se ela corresponde a esta operação.",
     "CORRESPONDENCE_PENDING": "DPS encontrada na consulta; falta conferir se corresponde a esta operação (reconciliação "
                               "com o pedido do envio). A nota ainda não foi vinculada.",
+    "LEIAUTE_MUDOU_ENVIO_INCERTO": "Uma transmissão anterior desta DPS tem resultado incerto e foi feita em outra "
+                                   "estrutura de leiaute (NT 009). A DPS NÃO é remontada nem reenviada automaticamente: "
+                                   "a reconciliação continua só por consulta. Confira a DPS no Sistema Nacional antes "
+                                   "de qualquer nova emissão.",
 }
+
+# Resultados de tentativa em que o XML pode ter chegado à Sefin: None = processo interrompido entre gravar a
+# tentativa e registrar o resultado; UNCERTAIN = timeout/5xx/falha após o início do envio.
+TALVEZ_TRANSMITIDA = (None, "UNCERTAIN")
 
 
 class Connector:
@@ -118,31 +136,61 @@ class Connector:
         except ProviderBlocked as exc:
             return self._set(submission_id, state="BLOCKED", last_error_code=exc.code, extra_error=exc)
         now = self.clock.now()  # depois de check_ready (que pode demorar), para o lease cobrir o envio inteiro
+        leiaute_em_uso = getattr(provider, "leiaute", None)  # só o provedor oficial tem leiaute (mock: não)
         with self.sessions() as s, s.begin():
             row = s.scalar(select(Submission).where(Submission.id == submission_id).with_for_update())
             if row.state in FINAL:
                 return submission_out(row)
-            # Outro processo marcou SENDING enquanto este conferia a prontidão: não envia de novo.
-            if row.state == "SENDING" and row.sending_until and row.sending_until > now:
-                return {**submission_out(row), "state": "IN_PROGRESS"}
-            # Marca SENDING (e commita) antes de qualquer byte sair. O lease (padrão 300 s) cobre o pior caso do
-            # envio oficial: consulta de convênio com novas tentativas + POST, cada chamada com timeout de 30 s.
-            row.certificate_fingerprint = _cert_fp(provider, company)
-            row.state = "SENDING"
-            row.sending_until = now + timedelta(seconds=self.sending_lease_seconds)
-            row.transmissions += 1
-            row.updated_at = now
+            trava = False
+            if leiaute_em_uso is not None:
+                # NT 009: a DPS é montada no instante do envio. Se uma tentativa anterior PODE ter sido transmitida
+                # numa estrutura e a estrutura em uso agora é outra, remontar produziria um documento diferente do
+                # que talvez já esteja na Sefin. Não remonta nem reenvia: segue reconciliando por consulta.
+                atual = leiaute_em_uso(now).codigo
+                incertas = s.scalars(select(SubmissionAttempt.leiaute).where(
+                    SubmissionAttempt.submission_id == submission_id,
+                    SubmissionAttempt.outcome.is_(None) | (SubmissionAttempt.outcome == "UNCERTAIN"))).all()
+                trava = any(lt != atual for lt in incertas)
+            if not trava:
+                # Outro processo marcou SENDING enquanto este conferia a prontidão: não envia de novo.
+                if row.state == "SENDING" and row.sending_until and row.sending_until > now:
+                    return {**submission_out(row), "state": "IN_PROGRESS"}
+                # Marca SENDING (e commita) antes de qualquer byte sair. O lease (padrão 300 s) cobre o pior caso do
+                # envio oficial: consulta de convênio com novas tentativas + POST, cada chamada com timeout de 30 s.
+                row.certificate_fingerprint = _cert_fp(provider, company)
+                row.state = "SENDING"
+                row.sending_until = now + timedelta(seconds=self.sending_lease_seconds)
+                row.transmissions += 1
+                row.updated_at = now
+                tentativa, cert_fp = row.transmissions, row.certificate_fingerprint
+        if trava:
+            log.warning("envio incerto em outro leiaute: sem remontagem nem reenvio submission=%s", submission_id)
+            return self._set(submission_id, state="UNCERTAIN", last_error_code="LEIAUTE_MUDOU_ENVIO_INCERTO")
+
+        def registrar(xml: bytes, leiaute: str, dh_emi: str) -> None:
+            # Confirmado ANTES do POST: se o processo cair no meio do envio, o XML que pode ter saído fica preservado.
+            with self.sessions() as s2, s2.begin():
+                s2.add(SubmissionAttempt(submission_id=submission_id, attempt=tentativa, environment=company.environment,
+                                         dps_id=req["dps"]["id"], leiaute=leiaute, dh_emi=dh_emi,
+                                         xml_sha256=hashlib.sha256(xml).hexdigest(), xml_gz=gzip.compress(xml),
+                                         certificate_fingerprint=cert_fp, created_at=self.clock.now()))
+
         try:
-            outcome = provider.submit_dps(company, req["dps"], req["payload"])
+            outcome = provider.submit_dps(company, req["dps"], req["payload"], on_signed=registrar)
         except ProviderBlocked as exc:
+            self._fechar(submission_id, tentativa, "BLOCKED", exc.code)
             return self._set(submission_id, state="BLOCKED", last_error_code=exc.code, extra_error=exc)
         except TransmissionNotSent as exc:
+            self._fechar(submission_id, tentativa, "NOT_SENT", exc.code)
             return self._set(submission_id, state="NOT_FOUND", last_error_code=exc.code)
         except TransmissionUncertain as exc:
+            self._fechar(submission_id, tentativa, "UNCERTAIN", exc.code)
             return self._set(submission_id, state="UNCERTAIN", last_error_code=exc.code)
         except Exception as exc:  # qualquer outra falha após SENDING é incerta
             log.error("falha inesperada no envio submission=%s tipo=%s", submission_id, type(exc).__name__)
+            self._fechar(submission_id, tentativa, "UNCERTAIN", "UNEXPECTED")
             return self._set(submission_id, state="UNCERTAIN", last_error_code="UNEXPECTED")
+        self._fechar(submission_id, tentativa, outcome.state, (outcome.errors[0].get("code") if outcome.errors else None))
         if outcome.state == "AUTHORIZED":
             return self._set(submission_id, state="AUTHORIZED", result=_result(outcome), nfse_xml=outcome.nfse_xml)
         if outcome.official_rejection:
@@ -220,7 +268,17 @@ class Connector:
             row = s.get(Submission, submission_id)
             if row is None:
                 raise ProblemError(404, "SUBMISSION_NOT_FOUND", "Envio não registrado.")
-            return submission_out(row)
+            tentativas = list(s.scalars(select(SubmissionAttempt).where(SubmissionAttempt.submission_id == submission_id)
+                                        .order_by(SubmissionAttempt.attempt)))
+            return submission_out(row, tentativas)
+
+    def _fechar(self, submission_id: str, tentativa: int, outcome: str, error_code: str | None) -> None:
+        """Resultado da tentativa (se o XML chegou a ser montado e gravado; bloqueios antes disso não têm tentativa)."""
+        with self.sessions() as s, s.begin():
+            t = s.scalar(select(SubmissionAttempt).where(SubmissionAttempt.submission_id == submission_id,
+                                                         SubmissionAttempt.attempt == tentativa).with_for_update())
+            if t is not None and t.finished_at is None:
+                t.outcome, t.error_code, t.finished_at = outcome, (error_code or None) and str(error_code)[:60], self.clock.now()
 
     def _set(self, submission_id: str, *, state: str, last_error_code: str | None = None, result: dict | None = None,
              errors: list | None = None, reconciled: bool = False, extra_error: ProviderBlocked | None = None,

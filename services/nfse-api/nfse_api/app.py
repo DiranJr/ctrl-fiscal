@@ -8,6 +8,7 @@ from fastapi import FastAPI, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
+from ctrl_common.chave_nfse import PATTERN as CHAVE_NFSE, chave_valida
 from ctrl_common.clock import Clock, SystemClock
 from ctrl_common.db import make_engine, make_sessionmaker
 from ctrl_common.hashing import canonical_hash
@@ -72,7 +73,7 @@ class EventIn(BaseModel):
     company_id: str = Field(min_length=36, max_length=36)
     environment: Literal["mock", "restricted", "production"]
     company_cnpj: str = Field(pattern=r"^[0-9A-Z]{12}[0-9]{2}$")
-    access_key: str = Field(pattern=r"^[0-9]{6}[0-9A-Z]{14}[0-9]{30}$")
+    access_key: str = Field(pattern=CHAVE_NFSE)  # formato do XSD ou do release 3 da NT 009 (ctrl_common/chave_nfse)
     event_code: Literal["101101", "101103"]
     c_motivo: Literal["1", "2", "9"]
     x_motivo: str = Field(min_length=15, max_length=255)
@@ -171,6 +172,8 @@ def create_app(settings: NfseSettings, clock: Clock | None = None, mock_provider
                              "simulated": False},
             # policy = chave de configuração ligada; capabilities = empresa pronta (chave + certificado + contrato).
             "policy": prov.policy(),
+            # Estrutura da DPS que este ambiente usa AGORA (ANTIGO | NT009) e a configuração da troca em produção.
+            "layout": {"current": prov.leiaute(now).codigo, **settings.leiaute.descrever(now)},
             "blockers": problems, "checked_at": now,
         }
 
@@ -282,8 +285,7 @@ def create_app(settings: NfseSettings, clock: Clock | None = None, mock_provider
         import gzip as _gz
 
         auth.authenticate(request, "events:read")
-        if event_code not in ("105104", "105105", "101101", "101103", "105102") or len(access_key) != 50 \
-                or not access_key.isdigit():
+        if event_code not in ("105104", "105105", "101101", "101103", "105102") or not chave_valida(access_key):
             raise ProblemError(422, "EVENT_QUERY_INVALID", "Consulta de evento inválida.")
         provider = providers.get(environment)
         if provider is None:

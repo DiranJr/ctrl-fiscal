@@ -19,6 +19,8 @@ from pathlib import Path
 
 from lxml import etree
 
+from ctrl_common.chave_nfse import chave_valida, formato_release3
+
 NS = "http://www.sped.fazenda.gov.br/nfse"
 VERSAO = "1.01"
 VER_APLIC = "CTRLFiscal-0.6"  # TSVerAplic: 1 a 20 caracteres
@@ -80,8 +82,13 @@ def montar(*, environment: str, access_key: str, cnpj_autor: str, codigo: str, c
     if c_motivo not in motivos:
         erros.append("Código de motivo inválido para o evento.")
     erros += validar_motivo(x_motivo)
-    if not re.fullmatch(r"[0-9]{50}|[0-9]{6}[0-9A-Z]{14}[0-9]{30}", access_key or ""):
+    if not chave_valida(access_key):
         erros.append("Chave de acesso inválida.")
+    elif formato_release3(access_key):
+        # Comprovado nos XSDs publicados: TSIdPedRegEvt/TSChaveNFSe ainda não admitem o código aleatório
+        # alfanumérico da NT 009 (item 2.17, release 3). Bloqueia aqui, sem transmitir, até o XSD oficial sair.
+        erros.append("Chave no formato do release 3 da NT 009 (código aleatório alfanumérico): o leiaute de eventos "
+                     "publicado ainda não a aceita. Aguarde a atualização do XSD oficial de eventos.")
     if erros:
         raise EventoInvalido(erros)
     pre_id = "PRE" + access_key + codigo

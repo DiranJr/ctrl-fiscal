@@ -71,7 +71,7 @@ class MockProvider:
                 return s.scalar(select(MockAuthorityRecord).where(MockAuthorityRecord.dps_id == dps_id))
             return rec
 
-    def submit_dps(self, company: CompanyContext, dps: dict, payload: dict) -> SubmitOutcome:
+    def submit_dps(self, company: CompanyContext, dps: dict, payload: dict, on_signed=None) -> SubmitOutcome:  # noqa: ANN001
         dps_id = dps["id"]
         behavior = self._next_behavior()
         if behavior == "connect_error":

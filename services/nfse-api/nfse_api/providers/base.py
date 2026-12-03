@@ -95,7 +95,7 @@ class NfseProvider(Protocol):
     def check_ready(self, company: CompanyContext, operation: str) -> None:
         """Levanta ProviderBlocked se a operação não pode ser executada."""
 
-    def submit_dps(self, company: CompanyContext, dps: dict, payload: dict) -> SubmitOutcome: ...
+    def submit_dps(self, company: CompanyContext, dps: dict, payload: dict, on_signed=None) -> SubmitOutcome: ...  # noqa: ANN001
 
     def query_dps(self, company: CompanyContext, dps_id: str) -> QueryOutcome: ...
 
