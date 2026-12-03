@@ -890,7 +890,10 @@ class BundleFilters(Strict):
 class BundleCreate(Strict):
     """Exatamente um entre document_ids (seleção) e filters (TODOS os resultados, além da página atual)."""
 
-    format: Literal["PDF", "XML", "PDF_XML"]
+    format: Literal["PDF", "PDF_MERGED", "XLSX", "FULL", "XML", "PDF_XML"] = Field(description=(
+        "PDF: ZIP com o DANFSe de cada nota; PDF_MERGED: um PDF com o resumo do CTRL Fiscal e os DANFSe reunidos; "
+        "XLSX: planilha consolidada (uma linha por nota, totais); FULL: ZIP com PDFs, XMLs originais e planilha; "
+        "XML: só os XMLs originais; PDF_XML: ZIP com PDF e XML."))
     environment: Literal["mock", "restricted", "production"] | None = None
     document_ids: list[str] | None = Field(None, min_length=1, max_length=5000)
     filters: BundleFilters | None = None

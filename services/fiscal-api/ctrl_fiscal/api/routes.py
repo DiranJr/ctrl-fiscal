@@ -38,6 +38,7 @@ from .app import CompanyCtx, company_ctx, ctx, db_session, require_idempotency_k
 
 router = APIRouter(prefix="/companies/{company_id}")
 E = problem_responses(401, 403, 404, 409, 422, 503)
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def _env(cc: CompanyCtx, environment: str | None) -> str:
@@ -665,7 +666,8 @@ def document_danfse(document_id: str, request: Request,
 
 
 @router.post("/documents/bundles", status_code=202, response_model=sc.JobQueued, responses=E, tags=["documents"],
-             summary="Download em lote (ZIP) de PDF/XML por job assíncrono; conjunto fixado na criação.")
+             summary="Download individual ou em lote (PDFs, PDF único, planilha, pacote completo ou XML) por job "
+                     "assíncrono; conjunto fixado na criação.")
 def create_bundle(body: sc.BundleCreate, request: Request, cc: CompanyCtx = Depends(company_ctx("view")),
                   s: Session = Depends(db_session)) -> dict:
     env = _query_env(cc, body.environment)
@@ -692,8 +694,8 @@ def get_job(job_id: str, errors_page: int = Query(1, ge=1), errors_page_size: in
 
 
 @router.get("/jobs/{job_id}/download", response_class=FileResponse, tags=["jobs"],
-            responses={**E, 200: {"content": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}},
-                                  "description": "Arquivo XLSX"}})
+            responses={**E, 200: {"content": {XLSX_MIME: {}, "application/zip": {}, "application/pdf": {}},
+                                  "description": "Arquivo do job (XLSX, ZIP ou PDF)"}})
 def download(job_id: str, request: Request, cc: CompanyCtx = Depends(company_ctx("view")),
              s: Session = Depends(db_session)) -> FileResponse:
     return _job_file(jobs_d.get_job(s, cc.company, job_id), request)
@@ -720,9 +722,10 @@ def _job_file(j: Job, request: Request) -> FileResponse:
         raise ProblemError(409, "EXPORT_STALE", f"A situação de {stale} nota(s) mudou depois da geração (ex.: "
                            "cancelamento/substituição). Gere a exportação novamente.")
     if j.type == "BUNDLE":
-        return FileResponse(real, media_type="application/zip", filename=j.output_name or "nfse.zip")
-    return FileResponse(real, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        filename=j.output_name or "exportacao.xlsx")
+        ext = os.path.splitext(real)[1].lower()
+        mime = {".pdf": "application/pdf", ".xlsx": XLSX_MIME}.get(ext, "application/zip")
+        return FileResponse(real, media_type=mime, filename=j.output_name or f"nfse{ext or '.zip'}")
+    return FileResponse(real, media_type=XLSX_MIME, filename=j.output_name or "exportacao.xlsx")
 
 
 @router.post("/jobs/{job_id}/download-ticket", response_model=sc.DownloadTicketOut, responses=E, tags=["jobs"],
@@ -739,7 +742,8 @@ def download_ticket(job_id: str, request: Request, cc: CompanyCtx = Depends(comp
 
 @router.post("/jobs/{job_id}/download-file", response_class=FileResponse, tags=["jobs"],
              responses={**problem_responses(403, 404, 409, 410),
-                        200: {"content": {"application/zip": {}}, "description": "Arquivo do job"}},
+                        200: {"content": {"application/zip": {}, "application/pdf": {}, XLSX_MIME: {}},
+                              "description": "Arquivo do job"}},
              summary="Baixa o arquivo com ticket de uso único enviado no CORPO (form); sem token na URL.")
 def download_file(company_id: str, job_id: str, request: Request, ticket: str = Form(..., min_length=20, max_length=100),
                   s: Session = Depends(db_session)) -> FileResponse:

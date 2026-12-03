@@ -1,4 +1,5 @@
-"""Download em lote de NFS-e (PDF do DANFSe, XML original ou ambos) por job assíncrono BUNDLE.
+"""Download em lote de NFS-e por job assíncrono BUNDLE: PDFs individuais do DANFSe, PDF único reunido, planilha
+consolidada (conteúdo tratado, resumo_nfse), pacote completo, XML original ou PDF + XML.
 
 - O conjunto de documentos é FIXADO na criação (tabela job_documents), seja por seleção, seja por "todos os
   resultados do filtro" (além da página atual). Mudanças posteriores na base não alteram o lote.
@@ -35,20 +36,30 @@ from .documents import DocumentFilters, danfse_available, danfse_marca, document
 from .leases import fenced_update
 
 log = logging.getLogger("ctrl.bundles")
-FORMATS = ("PDF", "XML", "PDF_XML")
+FORMATS = ("PDF", "XML", "PDF_XML", "PDF_MERGED", "XLSX", "FULL")
+# PDF_MERGED: um PDF (resumo do CTRL Fiscal + DANFSe de cada nota); XLSX: planilha consolidada (conteúdo tratado);
+# FULL: ZIP com PDFs individuais, XMLs originais, planilha e manifestos. Os demais: ZIP como antes.
+EXTENSION = {"PDF_MERGED": "pdf", "XLSX": "xlsx"}
+OUTPUT_NAME = {"PDF_MERGED": "pdf-unico", "XLSX": "resumo", "FULL": "completo"}
+PLANILHA = "resumo-ctrl-fiscal-nfse.xlsx"
+MERGED_MAX = 500  # páginas de DANFSe num único PDF
 TICKET_TTL_SECONDS = 60
 _SAFE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
 def limit_for(fmt: str, max_docs_pdf: int, max_docs_xml: int) -> int:
-    return max_docs_xml if fmt == "XML" else max_docs_pdf
+    if fmt in ("XML", "XLSX"):
+        return max_docs_xml
+    if fmt == "PDF_MERGED":
+        return min(max_docs_pdf, MERGED_MAX)
+    return max_docs_pdf
 
 
 def create_bundle_job(s: Session, *, company: CompanyInfo, environment: str, user_id: str, fmt: str,
                       document_ids: list[str] | None, filters: DocumentFilters | None, now: datetime,
                       max_docs_pdf: int, max_docs_xml: int, trace_id: str | None) -> Job:
     if fmt not in FORMATS:
-        raise DomainError(422, "BUNDLE_FORMAT_INVALID", "Formato inválido (PDF, XML ou PDF_XML).")
+        raise DomainError(422, "BUNDLE_FORMAT_INVALID", "Formato inválido (PDF, PDF_MERGED, XLSX, FULL, XML ou PDF_XML).")
     if (document_ids is None) == (filters is None):
         raise DomainError(422, "BUNDLE_SOURCE_INVALID", "Informe document_ids OU filters.")
     limit = limit_for(fmt, max_docs_pdf, max_docs_xml)
@@ -98,9 +109,15 @@ def _folder(seq: int, number: str | None, key: str, used: set[str]) -> str:
     return name
 
 
+def _brl_csv(v) -> str:  # noqa: ANN001
+    return "" if v is None else f"{v:.2f}".replace(".", ",")
+
+
 def run_bundle(sessions: sessionmaker, clock: Clock, owner: str, job_id: str, token: int, export_dir: str,
                ttl_hours: int, lease_seconds: int, max_bytes: int) -> str:
-    from ..danfse import NT_VERSAO, gerar
+    from .. import danfse
+    from ..danfse import NT_VERSAO
+    from . import resumo_nfse
 
     with sessions() as s:
         job = s.get(Job, job_id)
@@ -110,15 +127,21 @@ def run_bundle(sessions: sessionmaker, clock: Clock, owner: str, job_id: str, to
         doc_ids = [r.document_id for r in s.scalars(select(JobDocument).where(JobDocument.job_id == job_id)
                                                       .order_by(JobDocument.seq))]
     Path(export_dir).mkdir(parents=True, exist_ok=True)
-    path = os.path.join(export_dir, f"{job_id}.zip")  # nome interno; nunca vindo do usuário
+    ext = EXTENSION.get(fmt, "zip")
+    path = os.path.join(export_dir, f"{job_id}.{ext}")  # nome interno; nunca vindo do usuário
     tmp = path + ".tmp"
+    want_xml = fmt in ("XML", "PDF_XML", "FULL")
+    want_pdf = fmt in ("PDF", "PDF_XML", "FULL")
     manifest: list[dict] = []
+    rows: list[dict] = []  # conteúdo tratado de cada nota (planilha, resumo do PDF reunido, manifesto.csv)
+    merged: list[tuple] = []  # (Danfse, marca) das notas do PDF reunido
     errors: list[tuple[str, str, str]] = []
     used: set[str] = set()
     written = 0
-    pdf_ok = xml_ok = 0
+    pdf_ok = xml_ok = xlsx_ok = 0
     pdf_marks: dict[str, str] = {}  # situação (marca d'água) de cada PDF no momento da geração
-    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+    zf = zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) if ext == "zip" else None
+    try:
         for seq, did in enumerate(doc_ids, 1):
             with sessions() as s:
                 d = s.scalar(select(Document).where(Document.id == did, Document.company_id == company.id,
@@ -140,7 +163,14 @@ def run_bundle(sessions: sessionmaker, clock: Clock, owner: str, job_id: str, to
                         xml = read_blob(blob)
                 marca = danfse_marca(d)
                 can_pdf = danfse_available(d)
-            if fmt in ("XML", "PDF_XML"):
+                row = resumo_nfse.linha(seq, d, xml, marca)
+            rows.append(row)
+            entry["values"] = {k: (None if row.get(k) is None else f"{row[k]:.2f}")
+                               for k in ("bruto", "total_retencoes", "liquido")}
+            if fmt == "XLSX" and xml is None:
+                entry["errors"].append({"code": "XML_UNAVAILABLE", "message": "XML original indisponível."})
+                errors.append((d.access_key, "XML_UNAVAILABLE", "XML original indisponível: valores não exportados."))
+            if want_xml:
                 if xml is None:
                     entry["errors"].append({"code": "XML_UNAVAILABLE", "message": "XML original indisponível."})
                     errors.append((d.access_key, "XML_UNAVAILABLE", "XML original indisponível."))
@@ -151,28 +181,35 @@ def run_bundle(sessions: sessionmaker, clock: Clock, owner: str, job_id: str, to
                     xml_ok += 1
                     entry["files"].append({"name": name, "type": "XML_ORIGINAL", "sha256": hashlib.sha256(xml).hexdigest(),
                                            "bytes": len(xml)})
-            if fmt in ("PDF", "PDF_XML"):
+            if want_pdf or fmt == "PDF_MERGED":
                 if not can_pdf or xml is None:
                     code = "DANFSE_SIMULATED" if d.simulated else "XML_UNAVAILABLE"
                     entry["errors"].append({"code": code, "message": "DANFSe indisponível para este documento."})
                     errors.append((d.access_key, code, "DANFSe indisponível para este documento."))
                 else:
                     try:
-                        pdf = gerar(xml, marca)
+                        if fmt == "PDF_MERGED":
+                            dz = danfse.extrair(xml)
+                        else:
+                            pdf = danfse.gerar(xml, marca)
                     except Exception as exc:  # noqa: BLE001 — falha por documento, lote continua
                         log.warning("danfse_falhou job=%s doc=%s tipo=%s", job_id, did, type(exc).__name__)
                         entry["errors"].append({"code": "DANFSE_FAILED", "message": "Falha ao gerar o PDF desta nota."})
                         errors.append((d.access_key, "DANFSE_FAILED", "Falha ao gerar o PDF desta nota; XML preservado."))
                     else:
-                        name = f"{folder}/DANFSe_{d.access_key}.pdf"
-                        zf.writestr(name, pdf)
-                        written += len(pdf)
                         pdf_ok += 1
                         pdf_marks[did] = marca or ""
-                        entry["files"].append({"name": name, "type": "DANFSE_PDF_GERADO_PELA_PLATAFORMA",
-                                               "sha256": hashlib.sha256(pdf).hexdigest(), "bytes": len(pdf),
-                                               "watermark": marca})
-            entry["status"] = "OK" if not entry["errors"] else ("PARTIAL" if entry["files"] else "ERROR")
+                        if fmt == "PDF_MERGED":
+                            merged.append((dz, marca))
+                            written += len(xml)
+                        else:
+                            name = f"{folder}/DANFSe_{d.access_key}.pdf"
+                            zf.writestr(name, pdf)
+                            written += len(pdf)
+                            entry["files"].append({"name": name, "type": "DANFSE_PDF_GERADO_PELA_PLATAFORMA",
+                                                   "sha256": hashlib.sha256(pdf).hexdigest(), "bytes": len(pdf),
+                                                   "watermark": marca})
+            entry["status"] = "OK" if not entry["errors"] else ("PARTIAL" if entry["files"] or fmt in ("XLSX", "PDF_MERGED") else "ERROR")
             manifest.append(entry)
             if written > max_bytes:
                 errors.append(("-", "BUNDLE_SIZE_LIMIT", f"Lote interrompido: tamanho acima de {max_bytes} bytes."))
@@ -181,35 +218,70 @@ def run_bundle(sessions: sessionmaker, clock: Clock, owner: str, job_id: str, to
                 with sessions() as s, s.begin():
                     if not fenced_update(s, Job, job_id, token, owner, processed_count=seq,
                                          lease_expires_at=clock.now() + timedelta(seconds=lease_seconds)):
-                        zf.close()
-                        os.remove(tmp)
+                        if zf is not None:
+                            zf.close()
+                            zf = None
+                        if os.path.exists(tmp):
+                            os.remove(tmp)
                         return "LOST_LEASE"
         now = clock.now()
-        meta = {
-            "job_id": job_id, "company_id": company.id, "environment": env, "format": fmt,
-            "generated_at": now.isoformat(), "documents_requested": len(doc_ids), "documents_listed": len(manifest),
-            "pdf_files": pdf_ok, "xml_files": xml_ok,
-            "pdf_origin": f"DANFSe gerado pela plataforma CTRL Fiscal a partir do XML oficial ({NT_VERSAO}); "
-                          "não é arquivo baixado do governo.",
-            "xml_origin": "XML original da NFS-e, como recebido do Sistema Nacional (ADN/Sefin) ou importado.",
-            "documents": manifest,
-        }
-        zf.writestr("manifesto.json", json.dumps(meta, ensure_ascii=False, indent=1))
-        out = io.StringIO()
-        w = csv.writer(out, delimiter=";")
-        w.writerow(["seq", "document_id", "chave", "numero", "direcao", "situacao", "status_exportacao", "arquivos", "erros"])
-        for e in manifest:
-            w.writerow([e["seq"], e["document_id"], e.get("access_key", ""), e.get("number") or "", e.get("direction", ""),
-                        e.get("status_nfse", ""), e["status"], " ".join(f["name"] for f in e["files"]),
-                        " ".join(x["code"] for x in e["errors"])])
-        zf.writestr("manifesto.csv", "﻿" + out.getvalue())
-    files = pdf_ok + xml_ok
+        local = now.astimezone(ZoneInfo(company.timezone))
+        meta_resumo = {"empresa": f"{company.name} (CNPJ {company.cnpj})", "ambiente": env,
+                       "gerado_em": local.strftime("%d/%m/%Y %H:%M")}
+        if fmt in ("FULL", "XLSX") and rows:
+            xlsx = resumo_nfse.planilha(rows, meta_resumo)
+            xlsx_ok = 1
+            if zf is not None:
+                zf.writestr(PLANILHA, xlsx)
+            else:
+                with open(tmp, "wb") as fh:
+                    fh.write(xlsx)
+        if fmt == "PDF_MERGED" and merged:
+            pdf = danfse.reunir(merged, capa=lambda c: resumo_nfse.desenhar_resumo(c, rows, meta_resumo, len(merged)))
+            with open(tmp, "wb") as fh:
+                fh.write(pdf)
+        if zf is not None:
+            meta = {
+                "job_id": job_id, "company_id": company.id, "environment": env, "format": fmt,
+                "generated_at": now.isoformat(), "documents_requested": len(doc_ids), "documents_listed": len(manifest),
+                "pdf_files": pdf_ok, "xml_files": xml_ok, "xlsx_file": PLANILHA if xlsx_ok else None,
+                "pdf_origin": f"DANFSe gerado pela plataforma CTRL Fiscal a partir do XML oficial ({NT_VERSAO}); "
+                              "não é arquivo baixado do governo.",
+                "xml_origin": "XML original da NFS-e, como recebido do Sistema Nacional (ADN/Sefin) ou importado.",
+                "values_origin": "vServ, vTotalRet e vLiq do XML oficial de cada nota, sem recálculo; ausente = null. "
+                                 + (f"Conteúdo tratado completo em {PLANILHA} ({resumo_nfse.TITULO})."
+                                    if xlsx_ok else ""),
+                "documents": manifest,
+            }
+            zf.writestr("manifesto.json", json.dumps(meta, ensure_ascii=False, indent=1))
+            out = io.StringIO()
+            w = csv.writer(out, delimiter=";")
+            w.writerow(["seq", "document_id", "chave", "numero", "direcao", "situacao", "status_exportacao",
+                        "valor_bruto", "total_retencoes", "valor_liquido", "arquivos", "erros"])
+            by_seq = {r["seq"]: r for r in rows}
+            for e in manifest:
+                r = by_seq.get(e["seq"], {})
+                w.writerow([e["seq"], e["document_id"], e.get("access_key", ""), e.get("number") or "",
+                            e.get("direction", ""), e.get("status_nfse", ""), e["status"],
+                            _brl_csv(r.get("bruto")), _brl_csv(r.get("total_retencoes")), _brl_csv(r.get("liquido")),
+                            " ".join(f["name"] for f in e["files"]), " ".join(x["code"] for x in e["errors"])])
+            zf.writestr("manifesto.csv", "﻿" + out.getvalue())
+            zf.close()
+            zf = None
+    finally:
+        if zf is not None:
+            zf.close()
+    if fmt == "PDF_MERGED":
+        files = 1 if merged else 0
+    elif fmt == "XLSX":
+        files = xlsx_ok
+    else:
+        files = pdf_ok + xml_ok + xlsx_ok
     status = "SUCCEEDED" if not errors else ("PARTIAL" if files else "FAILED")
     if files:
         os.replace(tmp, path)
-    else:
+    elif os.path.exists(tmp):
         os.remove(tmp)
-    local = now.astimezone(ZoneInfo(company.timezone)).strftime("%Y%m%d-%H%M")
     from .jobs import _add_error
 
     with sessions() as s, s.begin():
@@ -227,10 +299,12 @@ def run_bundle(sessions: sessionmaker, clock: Clock, owner: str, job_id: str, to
         job.lease_expires_at = None
         job.processed_count = len(manifest)
         job.output_path = path if files else None
-        job.output_name = f"ctrl-fiscal-nfse-{fmt.lower().replace('_', '-')}-{local}.zip" if files else None
+        nome = OUTPUT_NAME.get(fmt, fmt.lower().replace("_", "-"))
+        job.output_name = f"ctrl-fiscal-nfse-{nome}-{local.strftime('%Y%m%d-%H%M')}.{ext}" if files else None
         job.output_expires_at = now + timedelta(hours=ttl_hours) if files else None
-        job.result = {"documents": len(doc_ids), "pdf_files": pdf_ok, "xml_files": xml_ok, "errors": len(errors),
-                      "format": fmt, "expires_at": job.output_expires_at.isoformat() if files else None,
+        job.result = {"documents": len(doc_ids), "pdf_files": pdf_ok, "xml_files": xml_ok, "xlsx_files": xlsx_ok,
+                      "merged_pdf": fmt == "PDF_MERGED" and bool(merged), "errors": len(errors), "format": fmt,
+                      "expires_at": job.output_expires_at.isoformat() if files else None,
                       "pdf_watermarks": pdf_marks}
     return status
 

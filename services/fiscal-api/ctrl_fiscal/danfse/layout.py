@@ -169,12 +169,9 @@ def _height_info(d: Danfse) -> tuple[list[str], int]:
     return lines, len(lines) + 1  # + linha fixa dos totais aproximados
 
 
-def render(d: Danfse, marca: str | None = None, *, title: str = "DANFSe", subject: str = "",
-           fontes: "FontSet | None" = None) -> bytes:
-    """marca: None | 'CANCELADA' | 'SUBSTITUÍDA' (definida pelos eventos oficiais da NFS-e)."""
-    fs = fontes or resolve_fontes()
+def novo_canvas(buf: io.BytesIO, fs: "FontSet", *, title: str, subject: str) -> Canvas:
+    """Canvas A4 com as fontes do DANFSe registradas (FONT/FONT_B/FONT_A) e os metadados de origem."""
     _fonts(fs)
-    buf = io.BytesIO()
     c = Canvas(buf, pagesize=A4, pageCompression=1, invariant=1, initialFontName=FONT, initialFontSize=7)
     c.setTitle(title)
     c.setAuthor("")
@@ -182,6 +179,22 @@ def render(d: Danfse, marca: str | None = None, *, title: str = "DANFSe", subjec
     c.setProducer("CTRL Fiscal - DANFSe gerado pela plataforma a partir do XML oficial (NT SE/CGNFS-e 008 v1.02)")
     c.setSubject(subject)
     c.setKeywords(f"fontes={fs.origem}; {fs.detalhe}")
+    return c
+
+
+def render(d: Danfse, marca: str | None = None, *, title: str = "DANFSe", subject: str = "",
+           fontes: "FontSet | None" = None) -> bytes:
+    """marca: None | 'CANCELADA' | 'SUBSTITUÍDA' (definida pelos eventos oficiais da NFS-e)."""
+    buf = io.BytesIO()
+    c = novo_canvas(buf, fontes or resolve_fontes(), title=title, subject=subject)
+    pagina(c, d, marca)
+    c.save()
+    return buf.getvalue()
+
+
+def pagina(c: Canvas, d: Danfse, marca: str | None = None) -> None:
+    """Desenha a página do DANFSe de uma NFS-e no canvas (fontes já registradas por novo_canvas) e a encerra.
+    É a mesma página do PDF individual: o PDF reunido usa esta função para cada nota."""
     p = _Pdf(c)
 
     # ---- Pré-cálculo de alturas (página única): blocos fixos + áreas variáveis
@@ -380,5 +393,3 @@ def render(d: Danfse, marca: str | None = None, *, title: str = "DANFSe", subjec
         p.text(X0 + 0.05, top + 0.25 + k * LINE_7, ln, FONT, 7)
 
     c.showPage()
-    c.save()
-    return buf.getvalue()

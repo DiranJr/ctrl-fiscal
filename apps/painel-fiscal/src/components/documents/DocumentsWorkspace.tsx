@@ -381,6 +381,10 @@ export const DocumentsWorkspace: React.FC<DocumentsWorkspaceProps> = ({
           subtitle={detail.issued_at ? `Emissão: ${new Date(detail.issued_at).toLocaleString('pt-BR')}` : undefined}>
           <DocumentDetail doc={detail} direction={direction}
             onView={(mode) => setViewer({ doc: detail, mode })} onDownload={(k) => download(detail, k)}
+            onMaisFormatos={() => setBundleScope({
+              kind: 'selection', companyId: currentCompany!.id, count: 1, ids: [detail.id],
+              itens: [resumo(detail, direction)], environment: detail.environment || filters.env || undefined,
+            })}
             onConferir={currentCompany?.permissions?.includes('view') ? () => irParaConferencia({
               companyId: currentCompany.id, origem: 'documento', id: detail.id, ambiente: detail.environment,
             }) : undefined}
@@ -425,7 +429,7 @@ const ListaSelecionadas: React.FC<{
                 {n.issued_at ? `Emissão ${new Date(n.issued_at).toLocaleDateString('pt-BR')}` : 'Sem data de emissão'} · {money(n.amount)}
               </div>
               {faltas.length > 0 && (
-                <div>Atenção: {faltas.join(' e ')}. Entra no ZIP como pendência no manifesto.</div>
+                <div>Atenção: {faltas.join(' e ')}. Entra no arquivo como pendência, com o motivo.</div>
               )}
             </div>
             <Button variant="ghost" size="sm" onClick={() => onRemover(n.id)} aria-label={`Remover ${rotuloNota(n)} da seleção`}>Remover</Button>
@@ -444,7 +448,9 @@ const DocumentDetail: React.FC<{
   extras?: React.ReactNode;
   /** Abre a conferência IBS/CBS com esta nota (XML oficial), no ambiente em exibição. */
   onConferir?: () => void;
-}> = ({ doc, direction, onView, onDownload, extras, onConferir }) => {
+  /** Download individual em outros formatos (PDF com resumo, planilha, pacote completo). */
+  onMaisFormatos?: () => void;
+}> = ({ doc, direction, onView, onDownload, extras, onConferir, onMaisFormatos }) => {
   const r = doc.retention_summary;
   const canPdf = !!doc.danfse_available;
   return (
@@ -454,6 +460,11 @@ const DocumentDetail: React.FC<{
         <Button variant="outline" size="sm" disabled={!canPdf} onClick={() => onDownload('pdf')}><Icon name="download" size={16} /> Baixar PDF</Button>
         <Button variant="outline" size="sm" disabled={!doc.xml_available} onClick={() => onView('xml')}><Icon name="code" size={16} /> Visualizar XML</Button>
         <Button variant="outline" size="sm" disabled={!doc.xml_available} onClick={() => onDownload('xml')}><Icon name="download" size={16} /> Baixar XML original</Button>
+        {onMaisFormatos && (
+          <Button variant="outline" size="sm" onClick={onMaisFormatos} aria-haspopup="dialog">
+            <Icon name="download" size={16} /> Mais formatos (planilha, pacote completo)
+          </Button>
+        )}
         {onConferir && <Button variant="outline" size="sm" onClick={onConferir}>Conferir IBS/CBS</Button>}
       </div>
       <p style={{ fontSize: '0.75rem', color: 'var(--color-text-subtle)' }}>

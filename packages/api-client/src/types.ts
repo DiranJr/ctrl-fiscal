@@ -570,7 +570,12 @@ export interface DocumentRetentionSummary {
   total_withheld_source: string | null;
 }
 
-export type BundleFormat = 'PDF' | 'XML' | 'PDF_XML';
+/**
+ * PDF: ZIP com o DANFSe de cada nota; PDF_MERGED: um PDF (resumo do CTRL Fiscal + DANFSe reunidos);
+ * XLSX: planilha consolidada (uma linha por nota, totais); FULL: ZIP com PDFs, XMLs originais e planilha;
+ * XML: só os XMLs originais; PDF_XML: ZIP com PDF e XML (mantido para compatibilidade).
+ */
+export type BundleFormat = 'PDF' | 'PDF_MERGED' | 'XLSX' | 'FULL' | 'XML' | 'PDF_XML';
 
 export interface BundleRequest {
   format: BundleFormat;
