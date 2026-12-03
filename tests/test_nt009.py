@@ -578,3 +578,90 @@ def test_imovel_exige_municipio_em_qualquer_leiaute_antes_de_agendar(ostack, rea
         "service": servico, "tax_settings": {"issqn_taxation": "TAXABLE", "iss_retention": "NOT_RETAINED",
                                              "ibs_cbs": {**sem_mun, "real_estate": {**IMOVEL, "municipality_code": "15055"}}}})
     assert r.status_code == 422  # cMun com 7 dígitos (IBGE)
+
+
+# ---------------------------------------------------------------- envios anteriores à migração 0005
+def _migracao_0005():  # noqa: ANN202
+    import importlib.util
+
+    caminho = ROOT / "services/nfse-api/migrations/versions/20261203_0005_tentativas_de_envio.py"
+    spec = importlib.util.spec_from_file_location("migracao_nfse_0005", caminho)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_migracao_0005_registra_transmissoes_anteriores_sem_xml(tmp_path):
+    """Banco na 0004 (versão anterior) com envios em vários estados; a 0005 registra só os pendentes já transmitidos,
+    uma linha por transmissão, na estrutura ANTIGO, sem XML e com resultado desconhecido."""
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+
+    from nfse_api.models import Submission, SubmissionAttempt
+
+    url = f"sqlite:///{(tmp_path / 'nfse.db').as_posix()}"
+    cfg = Config(str(ROOT / "services/nfse-api/alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "services/nfse-api/migrations"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    command.upgrade(cfg, "0004")
+    agora = datetime(2026, 12, 4, 10, 0, tzinfo=SP)
+    estados = {"incerto": ("UNCERTAIN", 2), "enviando": ("SENDING", 1), "ausente": ("NOT_FOUND", 1),
+               "autorizado": ("AUTHORIZED", 1), "recusado": ("REJECTED", 1), "novo": ("RECEIVED", 0)}
+    eng = create_engine(url)
+    with Session(eng) as s, s.begin():
+        for i, (nome, (estado, n)) in enumerate(estados.items()):
+            s.add(Submission(id=nome, company_id="c" * 36, environment="production", company_cnpj="1" * 14,
+                             dps_id=f"DPS{i:042d}", payload_hash="0" * 64, state=estado, transmissions=n,
+                             certificate_fingerprint="f" * 64, created_at=agora, updated_at=agora))
+    command.upgrade(cfg, "head")
+    with Session(eng) as s:
+        ts = s.scalars(select(SubmissionAttempt).order_by(SubmissionAttempt.submission_id,
+                                                          SubmissionAttempt.attempt)).all()
+        assert [(t.submission_id, t.attempt) for t in ts] == [("ausente", 1), ("enviando", 1), ("incerto", 1),
+                                                              ("incerto", 2)]
+        for t in ts:
+            assert (t.leiaute, t.outcome, t.error_code, t.xml_gz, t.xml_sha256, t.dh_emi) == (
+                "ANTIGO", None, "ANTERIOR_A_0005", None, None, None)
+            assert t.certificate_fingerprint == "f" * 64 and t.finished_at is None
+        assert s.get(Submission, "incerto").transmissions == 2  # tabela existente intacta
+    eng.dispose()
+
+
+def test_envio_incerto_anterior_a_0005_nao_e_reenviado_depois_da_troca(ostack, real, gov):
+    """Transmissão feita pela versão anterior (sem XML guardado) com resultado incerto; a 0005 a registra; a produção
+    passa manualmente para NT009: nada é remontado nem reenviado, só consultado; a nota aparece e é vinculada."""
+    from sqlalchemy import delete
+
+    from nfse_api.leiaute import ANTIGO, NT009, SelecaoLeiaute
+    from nfse_api.models import SubmissionAttempt
+
+    ostack.nfse_settings.leiaute = SelecaoLeiaute(restricted=ANTIGO)
+    gov.sefin_plan = ["500_sem_aceite"]
+    d = official_draft(ostack, real)
+    b = schedule_now(ostack, real, [d])
+    w = ostack.worker()
+    w.run_emissions()
+    item = batch_items(ostack, real, b["batch_id"])[0]
+    enviado = gov.posted_dps[0]
+    with ostack.nfse_sessions() as s, s.begin():  # estado de quem enviou com a versão anterior: sem tentativas
+        s.execute(delete(SubmissionAttempt))
+    with ostack.nfse_sessions() as s, s.begin():
+        assert _migracao_0005().registrar_transmissoes_anteriores(s.connection()) == 1
+    ostack.nfse_settings.leiaute = SelecaoLeiaute(restricted=NT009)  # ativação manual depois da instalação
+    for _ in range(3):
+        ostack.clock.advance(minutes=15)
+        w.run_emissions()
+    assert len(_sefin_posts(gov)) == 1  # nenhum reenvio
+    sub, t = _tentativas(ostack, item["dps_id"])
+    assert sub.state == "UNCERTAIN" and sub.last_error_code == "LEIAUTE_MUDOU_ENVIO_INCERTO"
+    assert (t.leiaute, t.outcome, t.error_code, t.xml_gz) == (ANTIGO, None, "ANTERIOR_A_0005", None)
+    assert batch_items(ostack, real, b["batch_id"])[0]["status"] == "AWAITING_CONFIRMATION"
+    gov.embed_posted_dps = True  # a Sefin tinha processado: a consulta encontra e vincula, sem novo POST
+    gov._post_nfse(httpx.Request("POST", "https://sefin.producaorestrita.nfse.gov.br/SefinNacional/nfse",
+                                 json={"dpsXmlGZipB64": base64.b64encode(gzip.compress(enviado)).decode()}))
+    gov.posted_dps.pop()
+    ostack.clock.advance(minutes=15)
+    w.run_emissions()
+    assert batch_items(ostack, real, b["batch_id"])[0]["status"] == "AUTHORIZED" and len(_sefin_posts(gov)) == 1

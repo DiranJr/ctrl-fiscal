@@ -83,9 +83,11 @@ class SubmissionAttempt(Base):
     environment: Mapped[str] = mapped_column(String(16))
     dps_id: Mapped[str] = mapped_column(String(60))
     leiaute: Mapped[str] = mapped_column(String(16))  # ANTIGO | NT009 (nfse_api/leiaute.py)
-    dh_emi: Mapped[str] = mapped_column(String(40))
-    xml_sha256: Mapped[str] = mapped_column(String(64))
-    xml_gz: Mapped[bytes] = mapped_column(Blob)
+    # Vazios (None) só nas transmissões ANTERIORES à migração 0005, registradas por ela sem XML (o código anterior
+    # não guardava o XML enviado): leiaute ANTIGO, outcome None (resultado desconhecido), error_code ANTERIOR_A_0005.
+    dh_emi: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    xml_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    xml_gz: Mapped[bytes | None] = mapped_column(Blob, nullable=True)
     certificate_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     outcome: Mapped[str | None] = mapped_column(String(16), nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(60), nullable=True)

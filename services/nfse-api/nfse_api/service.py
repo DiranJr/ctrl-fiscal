@@ -39,6 +39,7 @@ FINAL = ("AUTHORIZED", "REJECTED")
 
 
 def tentativa_out(t: SubmissionAttempt) -> dict:
+    # xml_sha256/dh_emi None: transmissão anterior à migração 0005 (XML não guardado; resultado desconhecido).
     return {"attempt": t.attempt, "layout": t.leiaute, "dh_emi": t.dh_emi, "xml_sha256": t.xml_sha256,
             "certificate_fingerprint": t.certificate_fingerprint, "outcome": t.outcome, "error_code": t.error_code,
             "started_at": t.created_at.isoformat(), "finished_at": t.finished_at.isoformat() if t.finished_at else None}
@@ -146,6 +147,7 @@ class Connector:
                 # NT 009: a DPS é montada no instante do envio. Se uma tentativa anterior PODE ter sido transmitida
                 # numa estrutura e a estrutura em uso agora é outra, remontar produziria um documento diferente do
                 # que talvez já esteja na Sefin. Não remonta nem reenvia: segue reconciliando por consulta.
+                # Transmissões anteriores à migração 0005 entram aqui pelas linhas que ela registrou (ANTIGO, sem XML).
                 atual = leiaute_em_uso(now).codigo
                 incertas = s.scalars(select(SubmissionAttempt.leiaute).where(
                     SubmissionAttempt.submission_id == submission_id,
