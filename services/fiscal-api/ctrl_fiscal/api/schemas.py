@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ctrl_common.chave_nfse import PATTERN as CHAVE_NFSE
+
 Money = Field(pattern=r"^\d{1,13}\.\d{2}$", description="Decimal em string com 2 casas, ex.: \"1000.00\".")
 Competence = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="Competência AAAA-MM.")
 UUIDStr = Field(pattern=r"^[0-9a-fA-F-]{36}$")
@@ -66,9 +68,12 @@ class IbsCbsDeferral(Strict):
 
 
 class IbsCbsRealEstate(Strict):
-    """imovel (TCRTCInfoImovel): bem imóvel objeto da operação — cIndOp 020101/020201/020301 FORA dos subitens de
-    obra (E0932); proibido nos subitens de obra (E0931) e nas demais operações (E0928). Não confundir com serv/obra."""
+    """imovel (TCRTCInfoImovel): bem imóvel objeto da operação — cIndOp de imóveis (020101/020201/020301; NT 009 também
+    020202/020401) FORA dos subitens de obra (E0932); proibido nos subitens de obra (E0931) e nas demais operações
+    (E0928). Não confundir com serv/obra."""
 
+    municipality_code: str | None = Field(None, pattern=r"^[0-9]{7}$",
+                                          description="cMun (IBGE) do imóvel — obrigatório no leiaute da NT 009.")
     registration: str | None = Field(None, min_length=1, max_length=30, description="inscImobFisc (opcional).")
     cib: str | None = Field(None, pattern=r"^[0-9A-Za-z]{8}$", description="cCIB — Cadastro Imobiliário Brasileiro.")
     address: ObraAddress | None = Field(None, description="end — endereço do imóvel (alternativa ao cCIB).")
@@ -965,7 +970,7 @@ class Dashboard(BaseModel):
 # ---------- cancelamento (eventos do emitente) ----------
 class CancellationConfirm(Strict):
     """Eco do que o usuário viu na confirmação; o servidor recusa (409 CONFIRMATION_MISMATCH) se divergir."""
-    access_key: str = Field(pattern=r"^[0-9]{6}[0-9A-Z]{14}[0-9]{30}$")
+    access_key: str = Field(pattern=CHAVE_NFSE)  # formato do XSD ou do release 3 da NT 009 (ctrl_common/chave_nfse)
     environment: Environment
     company_cnpj: str = Field(pattern=r"^[0-9A-Z]{12}[0-9]{2}$")
     document_number: str = Field(max_length=20)

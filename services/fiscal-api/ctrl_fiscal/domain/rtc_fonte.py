@@ -159,9 +159,12 @@ def documento(s: Session, company: CompanyInfo, document_id: str, environment: s
                                                                                                   "dCompet.")
     campos["hora_fato_gerador"] = _ausente("A NFS-e não informa a hora do fato gerador: informe-a (o fuso é o do "
                                            "workspace).")
-    for chave, caminho in (("nbs", "serv/cServ/cNBS"), ("ctribnac", "serv/cServ/cTribNac"),
-                           ("cindop", "IBSCBS/cIndOp"), ("cst", "IBSCBS/valores/trib/gIBSCBS/CST"),
-                           ("cclasstrib", "IBSCBS/valores/trib/gIBSCBS/cClassTrib")):
+    # CST/cClassTrib: IBSCBS/valores/trib (NT 009) ou IBSCBS/valores/trib/gIBSCBS (antes). Registra o caminho lido.
+    for chave, caminhos in (("nbs", ("serv/cServ/cNBS",)), ("ctribnac", ("serv/cServ/cTribNac",)),
+                            ("cindop", ("IBSCBS/cIndOp",)),
+                            ("cst", ("IBSCBS/valores/trib/CST", "IBSCBS/valores/trib/gIBSCBS/CST")),
+                            ("cclasstrib", ("IBSCBS/valores/trib/cClassTrib", "IBSCBS/valores/trib/gIBSCBS/cClassTrib"))):
+        caminho = next((c for c in caminhos if _t(dps, c)), caminhos[-1])
         v = _t(dps, caminho)
         campos[chave] = _campo(v, "XML", X + "infDPS/" + caminho) if v else _ausente(f"A nota não traz {caminho}.")
     ib = _f(inf, "IBSCBS")
@@ -180,10 +183,15 @@ def documento(s: Session, company: CompanyInfo, document_id: str, environment: s
         onde = ("infNFSe/" if base is inf else "infDPS/") + caminho
         campos[chave] = _campo(v, "XML", X + onde) if v is not None else _ausente(
             f"A nota não traz {onde}: informe o valor (zero só se for de fato zero).")
-    ree = _f(dps, "IBSCBS/valores/gReeRepRes")
-    campos["ajustes"] = (_ausente("A nota tem documentos de reembolso/repasse/ressarcimento (gReeRepRes): informe "
-                                  "os ajustes e seus tipos.") if ree is not None
-                         else _campo([], "XML", X + "sem grupo gReeRepRes na DPS (nenhum ajuste)."))
+    # Ajustes da BC do IBS/CBS por documentos: gReeRepRes (antes) ou, na NT 009, vAjusteBC/documentos (docAjusteBC
+    # com tpAjusteBC) e imovel/gUnidImob/gAjusteBCLocImoveis (99.03). Os valores não são deduzidos aqui: pede-se ao
+    # usuário (os tipos decidem o tratamento na calculadora).
+    ree = next((g for g in (_f(dps, "IBSCBS/valores/gReeRepRes"), _f(dps, "valores/vAjusteBC/documentos"),
+                            _f(dps, "IBSCBS/imovel/gUnidImob/gAjusteBCLocImoveis")) if g is not None), None)
+    campos["ajustes"] = (_ausente("A nota tem documentos de ajuste da base (reembolso/repasse/ressarcimento: "
+                                  "gReeRepRes; ou NT 009: vAjusteBC/documentos, gAjusteBCLocImoveis): informe os "
+                                  "ajustes e seus tipos.") if ree is not None
+                         else _campo([], "XML", X + "sem documentos de ajuste da base na DPS (nenhum ajuste)."))
     op = _t(dps, "prest/regTrib/opSimpNac")
     campos["opsimpnac"] = _campo(op, "XML", X + "infDPS/prest/regTrib/opSimpNac") if op else _ausente(
         "A nota não traz opSimpNac.")
@@ -210,7 +218,8 @@ def _info_xml(inf, dps) -> list[dict]:  # noqa: ANN001
     """Valores que NÃO entram na base IBS/CBS, mostrados para que ninguém os use no lugar dos componentes."""
     itens = [
         ("Desconto condicional (vDescCond)", _money(_t(dps, "valores/vDescCondIncond/vDescCond"))),
-        ("Dedução/redução do ISSQN (vDR)", _money(_t(dps, "valores/vDedRed/vDR"))),
+        ("Dedução/redução do ISSQN (vDR / vAjusteBCISSQN)",
+         _money(_t(dps, "valores/vDedRed/vDR") or _t(dps, "valores/vAjusteBC/vAjusteBCISSQN"))),
         ("ISSQN retido? (tpRetISSQN)", _t(dps, "valores/trib/tribMun/tpRetISSQN")),
         ("IRRF retido (vRetIRRF)", _money(_t(dps, "valores/trib/tribFed/vRetIRRF"))),
         ("CSLL retida (vRetCSLL)", _money(_t(dps, "valores/trib/tribFed/vRetCSLL"))),

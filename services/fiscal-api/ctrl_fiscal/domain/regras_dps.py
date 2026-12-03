@@ -8,6 +8,10 @@ Cada issue traz o código oficial da regra (`rule`). Dividido em:
 Regras que dependem de cadastros governamentais (CNC, CNPJ, CEP, parametrização municipal, tabela cClassTrib)
 NÃO são presumidas aqui: ficam para a transmissão (parametrização) ou para a API oficial — ver
 a matriz gerada sob demanda por scripts/gerar_matriz_conformidade.py.
+
+NT 009 (Anexo I 20260209 → 20261124): a numeração de várias regras mudou e o leiaute em uso é decidido na
+transmissão (nfse-api, por ambiente e implantação). Por isso cada issue cita "antiga/nova" quando o código mudou, e
+só bloqueia o que vale nos DOIS leiautes; o que deixou de valer (ou passou a valer) em um só vira aviso.
 """
 from __future__ import annotations
 
@@ -17,19 +21,38 @@ from zoneinfo import ZoneInfo
 
 from ctrl_common import dominios
 
-# E0187 / E0234: cIndOp que exigem tomador e endereço do tomador.
-CINDOP_EXIGE_TOMADOR_END = {"030102", "050102", "100101", "100301", "100501", "030103", "050103", "100102", "100201",
-                            "100302", "100401", "100502", "100601"}
+# Endereço do tomador exigido pelo cIndOp.
+# - Leiaute anterior (Anexo I 20260209, E0187/E0234): lista fixa de cIndOp.
+# - NT 009 (Anexo I 20261124, E0239/E0243): cIndOp cujo local de incidência do IBS/CBS (Anexo VII, NFSeLocIncidIBS)
+#   é o endereço do tomador ou do destinatário (quando o destinatário é o próprio tomador) e há tributação do IBS/CBS.
+#   A tributação depende da calculadora oficial: aqui a exigência é aplicada sempre (conservador: só pede um dado).
+CINDOP_EXIGE_TOMADOR_END_ANTIGO = {"030102", "050102", "100101", "100301", "100501", "030103", "050103", "100102",
+                                   "100201", "100302", "100401", "100502", "100601"}
+CINDOP_EXIGE_TOMADOR_END_NT009 = {"010106", "100101", "100301", "100501",  # endereço do tomador/adquirente
+                                  "010103", "100102", "100201", "100302", "100401", "100502", "100601"}  # destinatário
+CINDOP_EXIGE_TOMADOR_END = CINDOP_EXIGE_TOMADOR_END_ANTIGO | CINDOP_EXIGE_TOMADOR_END_NT009
 # E0903: serviços que exigem tpOper (não suportado) quando há IBS/CBS.
 TPOPER_PREFIXOS = ("2505", "1509", "1712", "1005")
-# E0441/E0442: subitens em que ME/EPP pelo SN ainda pode informar dedução/redução.
-SN_DEDUCAO_PERMITIDA = {"042201", "042301", "050901", "060101", "060201", "070201", "070202", "070501", "070502",
-                        "090201", "090202"}
+# Subitens em que ME/EPP pelo SN (regApTribSN = 1) ainda pode informar dedução/redução — lista IDÊNTICA nas duas
+# versões do Anexo I: E0441/E0442 (20260209) e E0451/E0452/E0455 (20261124), 49 subitens.
+SN_DEDUCAO_PERMITIDA = {
+    "042201", "042301", "050901", "060101", "060201", "070201", "070202", "070501", "070502", "090201", "090202",
+    "100101", "100102", "100103", "100104", "100105", "100201", "100202", "100301", "100401", "100402", "100403",
+    "100501", "100502", "100601", "100701", "100801", "100901", "101001", "150101", "150102", "150103", "150104",
+    "150105", "151001", "151002", "151003", "151004", "151005", "160201", "170501", "170601", "171001", "171002",
+    "171101", "171102", "171201", "210101", "250301"}
+_TABELA_CINDOP = {dominios.ANTIGO: "Anexo C v1.01 (leiaute anterior à NT 009)",
+                  dominios.NT009: "Anexo VII v1.03.00 (NT 009)"}
 IBSCBS_INICIO = date(2026, 1, 1)
 
 
 def _issue(field: str, code: str, message: str, rule: str, severity: str = "error") -> dict:
     return {"field": field, "code": code, "message": f"{message} (regra {rule}).", "severity": severity, "rule": rule}
+
+
+def _cpf(doc: str | None) -> bool:
+    v = "".join(ch for ch in (doc or "") if ch.isalnum())
+    return len(v) == 11 and v.isdigit()
 
 
 def _dec(v) -> Decimal | None:  # noqa: ANN001
@@ -57,9 +80,17 @@ def dominio_issues(d, customer: dict | None) -> list[dict]:  # noqa: ANN001
     if d.service_municipal_code == "000":
         out.append(_issue("service.municipal_code", "MUNICIPAL_CODE_000", "cTribMun não pode ser 000", "E0315"))
     ibs = (d.tax_settings or {}).get("ibs_cbs") or {}
-    if ibs.get("operation_indicator") and not dominios.cindop_valido(ibs["operation_indicator"]):
-        out.append(_issue("tax_settings.ibs_cbs.operation_indicator", "CINDOP_NOT_IN_LIST",
-                          "cIndOp não consta da tabela do Anexo C", "E0901"))
+    op = ibs.get("operation_indicator")
+    if op:
+        onde = dominios.cindop_leiautes(op)
+        if not onde:
+            out.append(_issue("tax_settings.ibs_cbs.operation_indicator", "CINDOP_NOT_IN_LIST",
+                              "cIndOp não consta da tabela oficial (Anexo C v1.01 nem Anexo VII v1.03.00 da NT 009)",
+                              "E0901"))
+        elif len(onde) == 1:
+            out.append(_issue("tax_settings.ibs_cbs.operation_indicator", "CINDOP_SINGLE_LAYOUT",
+                              f"cIndOp {op} só existe na tabela {_TABELA_CINDOP[onde[0]]}: a transmissão é recusada "
+                              "enquanto o leiaute em uso no ambiente for o outro", "E0901", "warning"))
     return out
 
 
@@ -145,9 +176,21 @@ def negocio_issues(d, company, customer: dict | None, now: datetime) -> list[dic
         if ret == "RETAINED_BY_TOMADOR" and not full_addr:
             out.append(_issue("customer.address", "CUSTOMER_ADDRESS_REQUIRED_RETENTION",
                               "Retenção pelo tomador exige endereço nacional completo do tomador", "E0237"))
-        if (cindop in CINDOP_EXIGE_TOMADOR_END or dominios.incidencia(ctn) == "ET") and not full_addr:
+        if not full_addr and dominios.incidencia(ctn) == "ET":
             out.append(_issue("customer.address", "CUSTOMER_ADDRESS_REQUIRED",
-                              "Endereço do tomador obrigatório para este cIndOp ou serviço com incidência no tomador", "E0234"))
+                              "Endereço do tomador obrigatório: a incidência do ISSQN deste serviço é no tomador",
+                              "E0234/E0241"))
+        elif not full_addr and cindop in CINDOP_EXIGE_TOMADOR_END:
+            regras = "/".join(r for r, lst in (("E0234", CINDOP_EXIGE_TOMADOR_END_ANTIGO),
+                                               ("E0239/E0243", CINDOP_EXIGE_TOMADOR_END_NT009)) if cindop in lst)
+            out.append(_issue("customer.address", "CUSTOMER_ADDRESS_REQUIRED",
+                              "Endereço do tomador obrigatório para este cIndOp (local da operação no tomador ou "
+                              "destinatário)", regras))
+        if ret == "RETAINED_BY_TOMADOR" and _cpf(doc):
+            out.append(_issue("tax_settings.iss_retention", "RETENTION_CPF_REQUIRES_MUNICIPAL_RULE",
+                              "Tomador pessoa física (CPF) só retém o ISSQN se o município de incidência tiver regra "
+                              "de retenção parametrizada; sem ela a nota é recusada. Confirme com o município",
+                              "E0655", "warning"))
 
     # ---------------------------------------------------------------- serviço / construção civil / eventos
     grupo = dominios.grupo_obrigatorio(ctn)
@@ -179,9 +222,11 @@ def negocio_issues(d, company, customer: dict | None, now: datetime) -> list[dic
         if op == "2":
             out.append(_issue("deductions", "DEDUCTION_NOT_ALLOWED_MEI", "MEI não informa dedução/redução", "E0436"))
         if esp not in (None, "0"):
-            out.append(_issue("deductions", "DEDUCTION_NOT_ALLOWED_SPECIAL_REGIME", "Regime especial não informa dedução", "E0438"))
+            out.append(_issue("deductions", "DEDUCTION_NOT_ALLOWED_SPECIAL_REGIME", "Regime especial não informa dedução",
+                              "E0438/E0445"))
         if op == "3" and ap_sn == "1" and ctn not in SN_DEDUCAO_PERMITIDA:
-            out.append(_issue("deductions", "DEDUCTION_NOT_ALLOWED_SN", "ME/EPP pelo SN não deduz para este subitem", "E0441"))
+            out.append(_issue("deductions", "DEDUCTION_NOT_ALLOWED_SN", "ME/EPP pelo SN não deduz para este subitem",
+                              "E0441/E0455"))
 
     # ---------------------------------------------------------------- ISSQN
     if trib == "IMMUNE" and not tax.get("immunity_type"):
@@ -201,7 +246,11 @@ def negocio_issues(d, company, customer: dict | None, now: datetime) -> list[dic
             out.append(_issue("tax_settings.iss_retention", "RETENTION_NOT_ALLOWED_SPECIAL_REGIME",
                               "Regime especial sem retenção de ISSQN", "E0588"))
         if ctn == "220101":
-            out.append(_issue("tax_settings.iss_retention", "RETENTION_NOT_ALLOWED_220101", "22.01.01 sem retenção", "E0596"))
+            # E0596 existe no Anexo I 20260209 e foi retirada no 20261124 (NT 009): só o leiaute anterior a recusa.
+            out.append(_issue("tax_settings.iss_retention", "RETENTION_NOT_ALLOWED_220101",
+                              "22.01.01 sem retenção no leiaute anterior à NT 009 (regra retirada no Anexo I "
+                              "20261124); enquanto o ambiente usar o leiaute anterior a nota é recusada", "E0596",
+                              "warning"))
     if ret == "RETAINED_BY_INTERMEDIARY":
         out.append(_issue("tax_settings.iss_retention", "INTERMEDIARY_NOT_SUPPORTED",
                           "Retenção pelo intermediário exige o grupo interm, não suportado", "Leiaute interm"))

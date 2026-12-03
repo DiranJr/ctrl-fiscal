@@ -297,10 +297,13 @@ def extrair(xml: bytes) -> Danfse:
     toma = _f(dps, "toma")
     interm = _f(dps, "interm")
     ibscbs_dps = _f(dps, "IBSCBS")
-    dest = _f(ibscbs_dps, "dest")
+    # NT 009: finNFSe, indDest e dest ficam em infDPS (antes, em IBSCBS). Lê-se de onde estiverem; nada é convertido.
+    nt009 = _f(dps, "finNFSe") is not None or _f(dps, "indDest") is not None
+    onde_dest = dps if nt009 else ibscbs_dps
+    dest = _f(onde_dest, "dest")
     if dest is not None:
         destinatario, dest_msg = _pessoa(dest), None
-    elif ibscbs_dps is not None and _t(ibscbs_dps, "indDest") == "0":
+    elif onde_dest is not None and _t(onde_dest, "indDest") == "0":
         destinatario, dest_msg = None, DEST_PROPRIO_TOMADOR
     else:
         destinatario, dest_msg = None, DEST_NAO_IDENT
@@ -319,9 +322,13 @@ def extrair(xml: bytes) -> Danfse:
     mi = _mun(loc_incid)
     incid = _join(_t(inf, "xLocIncid"), mi["uf"] if mi else None,
                   _t(tm, "cPaisResult") or ("BR" if loc_incid else None))
-    total_ded = _dec(_t(dps, "valores/vDedRed/vDR"))
-    if total_ded is None:
-        total_ded = _soma(_t(vals, "vCalcDR"), _t(inf, "IBSCBS/valores/vCalcReeRepRes"))
+    if nt009:
+        # Anexo I 20261124 (E1295): vBC = vServ - descIncond - (vAjusteBCISSQN + vCalcAjusteBCISSQN) - BM.
+        total_ded = _soma(_t(dps, "valores/vAjusteBC/vAjusteBCISSQN"), _t(vals, "vCalcAjusteBCISSQN"))
+    else:
+        total_ded = _dec(_t(dps, "valores/vDedRed/vDR"))
+        if total_ded is None:
+            total_ded = _soma(_t(vals, "vCalcDR"), _t(inf, "IBSCBS/valores/vCalcReeRepRes"))
     issqn = {
         "tributacao": desc(TRIB_ISSQN, _t(tm, "tribISSQN")),
         "incidencia": incid,
@@ -355,17 +362,21 @@ def extrair(xml: bytes) -> Danfse:
 
     # IBS / CBS
     ib = _f(inf, "IBSCBS")
-    gib = _f(ibscbs_dps, "valores/trib/gIBSCBS")
+    trib_ib = _f(ibscbs_dps, "valores/trib")  # CST/cClassTrib: trib (NT 009) ou trib/gIBSCBS (antes)
     if ib is None and ibscbs_dps is None:
         ibscbs = {k: DASH for k in ("cst", "indicador", "exclusoes", "bc", "red_aliq", "aliq_uf_mun", "aliq_efet_mun",
                                     "v_mun", "aliq_efet_uf", "v_uf", "v_ibs", "aliq_cbs", "aliq_efet_cbs", "v_cbs")}
     else:
         loc = _t(ib, "cLocalidadeIncid")
         ml = _mun(loc)
-        excl = _soma(_t(dps, "valores/vDescCondIncond/vDescIncond"), _t(ib, "valores/vCalcReeRepRes"),
-                     _t(vals, "vISSQN"), v_pis, v_cofins)
+        # Ajuste da BC do IBS/CBS calculado pela Sefin: vCalcReeRepRes (antes) ou vCalcAjusteBCIBSCBS /
+        # vCalcAjusteBCLocImoveis (NT 009, Anexo I 20261124: um OU outro). Ausente fica fora da soma, nunca vira zero.
+        ajuste_ibs = (_t(ib, "valores/vCalcAjusteBCIBSCBS") or _t(ib, "valores/vCalcAjusteBCLocImoveis")) if nt009 \
+            else _t(ib, "valores/vCalcReeRepRes")
+        excl = _soma(_t(dps, "valores/vDescCondIncond/vDescIncond"), ajuste_ibs, _t(vals, "vISSQN"), v_pis, v_cofins)
         ibscbs = {
-            "cst": _join(_t(gib, "CST"), _t(gib, "cClassTrib")),
+            "cst": _join(_t(trib_ib, "CST") or _t(trib_ib, "gIBSCBS/CST"),
+                         _t(trib_ib, "cClassTrib") or _t(trib_ib, "gIBSCBS/cClassTrib")),
             "indicador": _join(_t(ibscbs_dps, "cIndOp"), loc, _t(ib, "xLocalidadeIncid"), ml["uf"] if ml else None),
             "exclusoes": brl(excl),
             "bc": brl(_t(ib, "valores/vBC")),
@@ -450,7 +461,7 @@ def extrair(xml: bytes) -> Danfse:
         dh_dps=data_hora_fmt(_t(dps, "dhEmi")),
         emitente=desc(TP_EMIT, tp_emit),
         situacao=desc(C_STAT, _t(inf, "cStat")),
-        finalidade=desc(FIN_NFSE, _t(ibscbs_dps, "finNFSe")),
+        finalidade=desc(FIN_NFSE, _t(dps, "finNFSe") or _t(ibscbs_dps, "finNFSe")),
         prestador=_prestador(inf, dps, tp_emit),
         simples=desc(OP_SIMP_NAC, _t(rt, "opSimpNac")),
         regime_sn=desc(REG_AP_TRIB_SN, _t(rt, "regApTribSN")),

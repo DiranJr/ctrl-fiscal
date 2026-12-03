@@ -155,6 +155,12 @@ def valores_do_xml(xml: bytes) -> dict[str, Any]:
     deducoes = _dec(_t(dps, "valores/vDedRed/vDR"))
     if deducoes is None:
         deducoes = _dec(_t(vals, "vCalcDR"))
+    if deducoes is None:
+        # NT 009 (Anexo I 20261124, E1295): ajuste da BC do ISSQN = vAjusteBCISSQN (DPS) + vCalcAjusteBCISSQN (Sefin).
+        # Só o que existe entra na soma; nenhum dos dois no XML => None (campo ausente não vira zero).
+        partes = [d for d in (_dec(_t(dps, "valores/vAjusteBC/vAjusteBCISSQN")), _dec(_t(vals, "vCalcAjusteBCISSQN")))
+                  if d is not None]
+        deducoes = sum(partes, Decimal("0")) if partes else None
 
     return {
         "numero": _t(inf, "nNFSe"),

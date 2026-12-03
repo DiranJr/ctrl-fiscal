@@ -165,16 +165,21 @@ def ler_referencia(xml: bytes, company_cnpj: str, competencia_nova: str) -> dict
     amount = _dec2(nx._text(vals, "vServPrest", "vServ"))
     d_inc = _dec2(nx._text(vals, "vDescCondIncond", "vDescIncond"))
     d_con = _dec2(nx._text(vals, "vDescCondIncond", "vDescCond"))
-    ded = _dec2(nx._text(vals, "vDedRed", "vDR"))
-    if nx._child(nx._child(vals, "vDedRed"), "pDR") is not None or nx._child(nx._child(vals, "vDedRed"), "documentos") \
-            is not None:
-        pend.append(_pend("deductions", "REFERENCE_UNSUPPORTED", "A nota de origem informou dedução/redução por "
-                          "percentual ou por documentos (vDedRed/pDR ou documentos); a plataforma só emite o valor "
-                          "(vDR): informe a dedução da nova nota.", "error", enquanto_vazio=False, tag="valores/vDedRed"))
+    # Dedução/redução da BC do ISSQN em valor: vDedRed/vDR (antes da NT 009) ou vAjusteBC/vAjusteBCISSQN (NT 009).
+    grupo_ded, campo_ded, nao_emitidos = (("vAjusteBC", "vAjusteBCISSQN",
+                                            ("pAjusteBCISSQN", "documentos", "vAjusteBCIBSCBSComExt"))
+                                           if nx._child(vals, "vAjusteBC") is not None
+                                           else ("vDedRed", "vDR", ("pDR", "documentos")))
+    ded = _dec2(nx._text(vals, grupo_ded, campo_ded))
+    extras_ded = [t for t in nao_emitidos if nx._child(nx._child(vals, grupo_ded), t) is not None]
+    if extras_ded:
+        pend.append(_pend("deductions", "REFERENCE_UNSUPPORTED", "A nota de origem informou ajuste/dedução da base "
+                          f"por {', '.join(extras_ded)} ({grupo_ded}); a plataforma só emite o valor ({campo_ded}): "
+                          "informe a dedução da nova nota.", "error", enquanto_vazio=False, tag=f"valores/{grupo_ded}"))
     copia("amount", "valores/vServPrest/vServ", amount)
     copia("unconditional_discount", "valores/vDescCondIncond/vDescIncond", d_inc)
     copia("conditional_discount", "valores/vDescCondIncond/vDescCond", d_con)
-    copia("deductions", "valores/vDedRed/vDR", ded)
+    copia("deductions", f"valores/{grupo_ded}/{campo_ded}", ded)
 
     # ---------------------------------------------------------------- tributos
     tax: dict = {}
@@ -239,10 +244,9 @@ def ler_referencia(xml: bytes, company_cnpj: str, competencia_nova: str) -> dict
 
     # ---------------------------------------------------------------- IBS/CBS
     g = nx._child(dps, "IBSCBS")
-    gi = nx._path(g, "valores", "trib", "gIBSCBS")
-    bruto = {"cIndOp": nx._text(g, "cIndOp"), "CST": nx._text(gi, "CST"), "cClassTrib": nx._text(gi, "cClassTrib"),
-             "finNFSe": nx._text(g, "finNFSe")}
-    ibs = nx._ibs_cbs(g) if g is not None else None
+    cod = nx.ibs_cbs_codigos(dps)  # dois leiautes: CST/cClassTrib e finNFSe onde estiverem
+    bruto = {k: cod.get(k) for k in ("cIndOp", "CST", "cClassTrib", "finNFSe")}
+    ibs = nx._ibs_cbs(g, dps) if g is not None else None
     if g is None:
         pend.append(_pend("tax_settings.ibs_cbs", "REFERENCE_IBS_CBS_ABSENT", "A nota de origem não tinha o grupo "
                           f"IBS/CBS. Para a competência {competencia_nova} defina cIndOp, CST e cClassTrib da nova "
@@ -250,8 +254,8 @@ def ler_referencia(xml: bytes, company_cnpj: str, competencia_nova: str) -> dict
     elif ibs is None:
         faltam = [k for k in ("cIndOp", "CST", "cClassTrib") if not bruto[k]]
         motivo = (f"incompleto na nota de origem (falta {', '.join(faltam)})" if faltam else
-                  "com operação que a plataforma não emite (finNFSe diferente de 0, tpOper, gRefNFSe, tpEnteGov ou "
-                  "reembolso)")
+                  "com operação que a plataforma não emite (finNFSe diferente de 0, tpOper, gRefNFSe, tpEnteGov, "
+                  "reembolso, bens móveis, condomínios, locação ou ajuste de BC de imóveis)")
         pend.append(_pend("tax_settings.ibs_cbs", "REFERENCE_IBS_CBS_NOT_COPIED", f"Grupo IBS/CBS {motivo}: não "
                           "copiado. Informe a classificação da nova operação"
                           + (f" (a origem trazia: {', '.join(f'{k} {v}' for k, v in bruto.items() if v)})." if any(
@@ -259,7 +263,8 @@ def ler_referencia(xml: bytes, company_cnpj: str, competencia_nova: str) -> dict
     else:
         if not dominios.cindop_valido(ibs.get("operation_indicator")):
             pend.append(_pend("tax_settings.ibs_cbs", "REFERENCE_CODE_INVALID", f"cIndOp {ibs['operation_indicator']} "
-                              "da nota de origem não existe no Anexo C vigente: revise.", "error", enquanto_vazio=False,
+                              "da nota de origem não existe nas tabelas oficiais (Anexo C nem Anexo VII da NT 009): "
+                              "revise.", "error", enquanto_vazio=False,
                               tag="IBSCBS/cIndOp"))
         tax["ibs_cbs"] = copia("tax_settings.ibs_cbs", "IBSCBS", ibs)
         campos["tax_settings.ibs_cbs"]["confirmar"] = True  # classificação da origem: evidência, não aprovação

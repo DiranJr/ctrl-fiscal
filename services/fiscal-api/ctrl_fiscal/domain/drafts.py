@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from ctrl_common import aliquota_iss
+from ctrl_common import aliquota_iss, dominios
 from ctrl_common.fiscal_types import is_valid_cnpj, is_valid_cpf
 
 from ..clients import CompanyInfo, CoreClient
@@ -30,9 +30,10 @@ TAX_KEYS = (
     "pis_cofins_base", "pis_rate", "cofins_rate", "pis_amount", "cofins_amount", "immunity_type",
 )
 OFFICIAL_ENVS = ("restricted", "production")
-# Anexo I (RN DPS_NFS-e, linhas 580/581): cIndOp de operações com imóveis exige o grupo "imovel" (não suportado
-# nesta etapa) quando cTribNac não é um destes subitens de construção civil.
-IMOVEL_CINDOP = ("020101", "020201", "020301")
+# Anexo I (E0928/E0932): cIndOp de operações com imóveis exige o grupo "imovel" quando cTribNac não é um destes
+# subitens de construção civil. União das listas do Anexo I 20260209 e 20261124 (NT 009): os códigos que só a NT 009
+# traz (020202, 020401) só existem na tabela da NT 009 — ctrl_common/dominios.
+IMOVEL_CINDOP = dominios.CINDOP_IMOVEL
 CONSTRUCAO_CTRIBNAC = ("070201", "070202", "070401", "070501", "070502", "070601", "070602", "070701", "070801",
                        "071701", "071901")
 
@@ -807,12 +808,17 @@ def _official_issues(d: Draft, company: CompanyInfo, production_emission_enabled
                               "serviço (regra E0931)."))
         elif not obra_item and ibs.get("operation_indicator") in IMOVEL_CINDOP and not imovel:
             out.append(_issue("tax_settings.ibs_cbs.real_estate", "REAL_ESTATE_REQUIRED",
-                              "Operação com bem imóvel (cIndOp 020101/020201/020301): informe o imóvel (cCIB ou "
-                              "endereço) (regra E0932)."))
+                              f"Operação com bem imóvel (cIndOp {'/'.join(IMOVEL_CINDOP)}): informe o imóvel (cCIB "
+                              "ou endereço) (regra E0932)."))
         elif imovel and not obra_item and ibs.get("operation_indicator") not in IMOVEL_CINDOP:
             out.append(_issue("tax_settings.ibs_cbs.real_estate", "REAL_ESTATE_NOT_ALLOWED",
-                              "Grupo 'imovel' só para operações com bem imóvel (cIndOp 020101/020201/020301) "
+                              f"Grupo 'imovel' só para operações com bem imóvel (cIndOp {'/'.join(IMOVEL_CINDOP)}) "
                               "(regra E0928)."))
+        if imovel and not obra_item and not imovel.get("municipality_code"):
+            # NT 009 (TCRTCInfoImovel): cMun do imóvel obrigatório. Exigido em qualquer leiaute para que um rascunho
+            # salvo ou agendado antes da implantação não falhe depois dela; nunca deduzido de outro campo.
+            out.append(_issue("tax_settings.ibs_cbs.real_estate.municipality_code", "REAL_ESTATE_MUNICIPALITY_REQUIRED",
+                              "Informe o município do imóvel (imovel/cMun, obrigatório no leiaute da NT 009)."))
     pis_detail = ("pis_cofins_retention", "pis_cofins_base", "pis_rate", "cofins_rate", "pis_amount", "cofins_amount")
     if any(tax.get(k) is not None for k in pis_detail) and not tax.get("pis_cofins_cst"):
         out.append(_issue("tax_settings.pis_cofins_cst", "PIS_COFINS_CST_REQUIRED", "CST obrigatório quando informar PIS/COFINS."))

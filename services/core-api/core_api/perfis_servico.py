@@ -28,7 +28,7 @@ SIMPLES = ("2", "3")
 IBSCBS_OBRIGATORIO_DESDE = date(2026, 10, 1)  # Ato Conjunto RFB/CGIBS 4/2026 (não optantes)
 OBRA_SUBITENS_IMOVEL_PROIBIDO = ("070201", "070202", "070401", "070501", "070502", "070601", "070602", "070701",
                                  "070801", "071701", "071901")  # Anexo I, E0931
-CINDOP_IMOVEL = ("020101", "020201", "020301")
+CINDOP_IMOVEL = dominios.CINDOP_IMOVEL  # E0928/E0932: Anexo I anterior + NT 009 (020202, 020401)
 ISSQN = {"TAXABLE": "1 — Operação tributável", "IMMUNE": "2 — Imunidade", "EXPORT": "3 — Exportação de serviço",
          "NOT_INCIDENT": "4 — Não incidência"}
 ROTULOS = {"name": "Nome do perfil", "national_code": "Código de tributação nacional (cTribNac)",
@@ -85,7 +85,7 @@ def descricoes(p: ServiceProfile) -> dict:
         "issqn_taxation": {"texto": ISSQN.get(p.issqn_taxation or "")},
         "operation_indicator": ({"texto": info["tipo"], "local_operacao": info["local_operacao"],
                                  "local_dfe": info["local_dfe"], "artigo": info["artigo"],
-                                 "fonte": "Anexo C — cIndOp (art. 11 da LC 214/2025)"} if info else None),
+                                 "fonte": info["fonte"]} if info else None),
         "class_code": ({"texto": c["nome"], "cst": c["cst"], "cst_nome": c["cst_nome"],
                         "reducao_ibs": c["perc_red_ibs"], "reducao_cbs": c["perc_red_cbs"],
                         "exige_tributacao_regular": c["exige_tributacao_regular"],
@@ -119,7 +119,7 @@ def pendencias(p: ServiceProfile, company: Company | None, hoje: date) -> list[d
     if not ibs:
         if nao_optante:
             out.append(_issue("ibs_cbs", "IBS_CBS_REQUIRED",
-                              "Defina cIndOp (Anexo C) e cClassTrib (tabela oficial): o grupo IBS/CBS é obrigatório "
+                              "Defina cIndOp (Anexo C; com a NT 009, Anexo VII) e cClassTrib (tabela oficial): o grupo IBS/CBS é obrigatório "
                               f"para fatos geradores desde {IBSCBS_OBRIGATORIO_DESDE:%d/%m/%Y} para empresas não "
                               "optantes pelo Simples Nacional (Ato Conjunto RFB/CGIBS 4/2026)."))
     else:
@@ -127,7 +127,7 @@ def pendencias(p: ServiceProfile, company: Company | None, hoje: date) -> list[d
         if not op_:
             out.append(_issue("ibs_cbs.operation_indicator", "REQUIRED", "Informe o indicador da operação (cIndOp)."))
         elif not dominios.cindop_valido(op_):
-            out.append(_issue("ibs_cbs.operation_indicator", "E0901", "cIndOp inexistente no Anexo C."))
+            out.append(_issue("ibs_cbs.operation_indicator", "E0901", "cIndOp inexistente nas tabelas oficiais (Anexo C nem Anexo VII da NT 009)."))
         c = classificacao(ibs.get("class_code"), hoje)
         if not ibs.get("class_code"):
             out.append(_issue("ibs_cbs.class_code", "REQUIRED", "Informe a classificação tributária (cClassTrib)."))

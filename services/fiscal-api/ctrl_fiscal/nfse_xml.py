@@ -22,9 +22,12 @@ from decimal import Decimal, InvalidOperation
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
 
+from ctrl_common.chave_nfse import PATTERN as CHAVE_NFSE_PATTERN
+
 NS = "http://www.sped.fazenda.gov.br/nfse"
 _DEC_RE = re.compile(r"^(0|0\.[0-9]{2}|[1-9][0-9]{0,14}(\.[0-9]{2})?)$")
-_KEY_RE = re.compile(r"^[0-9]{6}[0-9A-Z]{14}[0-9]{30}$")
+# Chave da NFS-e: formato do XSD publicado OU composição do release 3 da NT 009 (série + aleatório alfanumérico).
+_KEY_RE = re.compile(CHAVE_NFSE_PATTERN)
 _DOC_RE = re.compile(r"^[0-9A-Z]{11,14}$")
 
 CANCELLING_EVENTS = {
@@ -127,6 +130,7 @@ class ParsedNfse:
     service_extra: dict | None = None  # serv/obra (cCIB, inscImobFisc, end) e serv/infoCompl
     substitutes_key: str | None = None  # DPS/infDPS/subst/chSubstda (esta NFS-e substitui outra)
     substitution_reason: str | None = None  # subst/cMotivo
+    dps_layout: str | None = None  # estrutura da DPS lida: ANTIGO | NT009 (estrutura_dps); o XML nunca é reescrito
 
 
 @dataclass
@@ -255,6 +259,7 @@ def parse_nfse(root) -> ParsedNfse:  # noqa: ANN001, C901
     competence = d_compet[:7] if d_compet and re.match(r"^\d{4}-\d{2}-\d{2}$", d_compet) else None
 
     vals = _child(inf_dps, "valores")
+    layout = estrutura_dps(inf_dps)
     trib = _child(vals, "trib")
     trib_mun = _child(trib, "tribMun")
     trib_fed = _child(trib, "tribFed")
@@ -262,7 +267,9 @@ def parse_nfse(root) -> ParsedNfse:  # noqa: ANN001, C901
     nfse_vals = _child(inf, "valores")
 
     amount = _money(vals, "vServPrest", "vServ")
-    deductions = _money(vals, "vDedRed", "vDR")
+    # Dedução/redução da BC do ISSQN em valor: vDedRed/vDR (antes da NT 009) ou vAjusteBC/vAjusteBCISSQN (NT 009).
+    # Percentual (pDR / pAjusteBCISSQN) ou ausência => None: campo ausente nunca vira zero.
+    deductions = _money(vals, "vDedRed", "vDR") if layout == "ANTIGO" else _money(vals, "vAjusteBC", "vAjusteBCISSQN")
     iss_amount = _money(nfse_vals, "vISSQN")
     total_retained = _money(nfse_vals, "vTotalRet")
     net_amount = _money(nfse_vals, "vLiq")
@@ -343,11 +350,12 @@ def parse_nfse(root) -> ParsedNfse:  # noqa: ANN001, C901
         issqn_taxation_code=_text(trib_mun, "tribISSQN"),
         pis_cofins_cst=_text(piscofins, "CST"),
         approx_tax_mode=_approx_mode(_child(trib, "totTrib")),
-        ibs_cbs=_ibs_cbs(_child(inf_dps, "IBSCBS")),
+        ibs_cbs=_ibs_cbs(_child(inf_dps, "IBSCBS"), inf_dps),
         ibs_cbs_official=ibs_cbs_oficial(inf),
         service_extra=servico_extra(_child(inf_dps, "serv")),
         substitutes_key=_text(inf_dps, "subst", "chSubstda"),
         substitution_reason=_text(inf_dps, "subst", "cMotivo"),
+        dps_layout=layout,
         amount=amount,
         deductions=deductions,
         net_amount=net_amount,
@@ -365,6 +373,29 @@ def parse_nfse(root) -> ParsedNfse:  # noqa: ANN001, C901
         indicators=indicators,
         review_hints=hints,
     )
+
+
+def estrutura_dps(inf_dps) -> str:  # noqa: ANN001
+    """ANTIGO ou NT009, pela ESTRUTURA do infDPS (versao continua "1.01" nos dois): na NT 009 finNFSe e indDest são
+    obrigatórios em infDPS (antes ficavam em IBSCBS) e vAjusteBC substitui vDedRed."""
+    if inf_dps is not None and (_child(inf_dps, "finNFSe") is not None or _child(inf_dps, "indDest") is not None
+                                or _path(inf_dps, "valores", "vAjusteBC") is not None):
+        return "NT009"
+    return "ANTIGO"
+
+
+def ibs_cbs_codigos(inf_dps) -> dict:  # noqa: ANN001
+    """Códigos IBS/CBS informados na DPS, nos dois leiautes: finNFSe/indDest (IBSCBS antes; infDPS na NT 009) e
+    CST/cClassTrib (IBSCBS/valores/trib/gIBSCBS antes; IBSCBS/valores/trib na NT 009). Só o que existe no XML."""
+    g = _child(inf_dps, "IBSCBS")
+    if g is None:
+        return {}
+    trib = _path(g, "valores", "trib")
+    gi = _child(trib, "gIBSCBS")
+    out = {"finNFSe": _text(g, "finNFSe") or _text(inf_dps, "finNFSe"), "indFinal": _text(g, "indFinal"),
+           "cIndOp": _text(g, "cIndOp"), "indDest": _text(g, "indDest") or _text(inf_dps, "indDest"),
+           "CST": _text(trib, "CST") or _text(gi, "CST"), "cClassTrib": _text(trib, "cClassTrib") or _text(gi, "cClassTrib")}
+    return {k: v for k, v in out.items() if v}
 
 
 def _approx_mode(tot) -> str | None:  # noqa: ANN001
@@ -495,12 +526,9 @@ def ibs_cbs_oficial(inf) -> dict | None:  # noqa: ANN001
                 valores[path] = ch.text.strip()[:600]
 
     walk(g, "")
-    dps = _child(_path(inf, "DPS", "infDPS"), "IBSCBS")
-    codigos = {k: _text(dps, *p) for k, p in (
-        ("finNFSe", ("finNFSe",)), ("indFinal", ("indFinal",)), ("cIndOp", ("cIndOp",)), ("indDest", ("indDest",)),
-        ("CST", ("valores", "trib", "gIBSCBS", "CST")), ("cClassTrib", ("valores", "trib", "gIBSCBS", "cClassTrib")),
-    )} if dps is not None else {}
-    return {"valores": valores, "dps": {k: v for k, v in codigos.items() if v}, "fonte": "infNFSe/IBSCBS (Sefin)"}
+    inf_dps = _path(inf, "DPS", "infDPS")
+    return {"valores": valores, "dps": ibs_cbs_codigos(inf_dps) if inf_dps is not None else {},
+            "fonte": "infNFSe/IBSCBS (Sefin)"}
 
 
 def _end_obra(e) -> dict | None:  # noqa: ANN001
@@ -529,19 +557,25 @@ def servico_extra(serv) -> dict | None:  # noqa: ANN001
     return out or None
 
 
-def _ibs_cbs(g):  # noqa: ANN001, ANN202
+def _ibs_cbs(g, inf_dps=None):  # noqa: ANN001, ANN202
     """IBSCBS da DPS para referência de cópia (NFS-e regular, finNFSe=0): códigos e grupos condicionais que a
-    plataforma emite. Operações não suportadas (tpOper/gRefNFSe/tpEnteGov, reembolso) não são copiadas."""
-    if g is None or _text(g, "finNFSe") != "0":
+    plataforma emite, nos dois leiautes (estrutura_dps). Operações não suportadas (tpOper/gRefNFSe/tpEnteGov,
+    reembolso, bens móveis, condomínios, locação e ajuste de BC de imóveis) não são copiadas."""
+    if g is None:
         return None
-    if any(_child(g, k) is not None for k in ("tpOper", "gRefNFSe", "tpEnteGov")) or \
+    nova = estrutura_dps(inf_dps) == "NT009" if inf_dps is not None else False
+    onde = inf_dps if nova else g  # finNFSe, indDest e dest: infDPS (NT 009) ou IBSCBS (antes)
+    if _text(onde, "finNFSe") != "0":
+        return None
+    if any(_child(g, k) is not None for k in ("tpOper", "gRefNFSe", "tpEnteGov", "bensMoveis", "condominios")) or \
             _path(g, "valores", "gReeRepRes") is not None:
         return None
-    gi = _path(g, "valores", "trib", "gIBSCBS")
+    trib = _path(g, "valores", "trib")
+    gi = _child(trib, "gIBSCBS")
     out = {
         "operation_indicator": _text(g, "cIndOp"),
-        "cst": _text(gi, "CST"),
-        "class_code": _text(gi, "cClassTrib"),
+        "cst": _text(trib, "CST") or _text(gi, "CST"),
+        "class_code": _text(trib, "cClassTrib") or _text(gi, "cClassTrib"),
         "personal_use": _text(g, "indFinal"),
     }
     if not (out["operation_indicator"] and out["cst"] and out["class_code"]):
@@ -556,9 +590,17 @@ def _ibs_cbs(g):  # noqa: ANN001, ANN202
         out["deferral"] = {"uf": _text(dif, "pDifUF"), "mun": _text(dif, "pDifMun"), "cbs": _text(dif, "pDifCBS")}
     im = _child(g, "imovel")
     if im is not None:
-        out["real_estate"] = {k: v for k, v in (("registration", _text(im, "inscImobFisc")), ("cib", _text(im, "cCIB")),
-                                                ("address", _end_obra(_child(im, "end")))) if v}
-    dest = _child(g, "dest") if _text(g, "indDest") == "1" else None
+        mun = _text(im, "cMun")
+        if mun is not None:  # NT 009: cMun gLocacao? gUnidImob* — a plataforma emite uma unidade, sem locação/ajuste
+            unidades = [u for u in im if _local(u.tag) == "gUnidImob"]
+            if _child(im, "gLocacao") is not None or len(unidades) != 1 or \
+                    _child(unidades[0], "gAjusteBCLocImoveis") is not None:
+                return None
+            im = unidades[0]
+        out["real_estate"] = {k: v for k, v in (("municipality_code", mun), ("registration", _text(im, "inscImobFisc")),
+                                                ("cib", _text(im, "cCIB")), ("address", _end_obra(_child(im, "end"))))
+                              if v}
+    dest = _child(onde, "dest") if _text(onde, "indDest") == "1" else None
     if dest is not None:
         kind = next((k for k in ("CNPJ", "CPF", "NIF") if _text(dest, k)), None)
         r = {"document_type": kind or "NO_NIF", "document": _text(dest, kind) if kind else None,

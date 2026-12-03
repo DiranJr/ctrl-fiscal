@@ -78,12 +78,14 @@ def ler_nota(xml: bytes) -> dict | None:
         "retINSS": _t(trib, "tribFed/vRetCP") is not None, "retIRRF": _t(trib, "tribFed/vRetIRRF") is not None,
         "retCSLL": _t(trib, "tribFed/vRetCSLL") is not None,
         "obra": tipo_obra, "infoCompl": serv is not None and serv.find(NS + "infoCompl") is not None,
+        # Dois leiautes: CST/cClassTrib em trib (NT 009) ou trib/gIBSCBS; finNFSe/indDest em infDPS (NT 009) ou IBSCBS.
         "ibs": None if ibs is None else {
-            "cIndOp": _t(ibs, "cIndOp"), "CST": _t(ibs, "valores/trib/gIBSCBS/CST"),
-            "cClassTrib": _t(ibs, "valores/trib/gIBSCBS/cClassTrib"), "indFinal": _t(ibs, "indFinal"),
-            "indDest": _t(ibs, "indDest"), "finNFSe": _t(ibs, "finNFSe")},
+            "cIndOp": _t(ibs, "cIndOp"), "CST": _t(ibs, "valores/trib/CST") or _t(ibs, "valores/trib/gIBSCBS/CST"),
+            "cClassTrib": _t(ibs, "valores/trib/cClassTrib") or _t(ibs, "valores/trib/gIBSCBS/cClassTrib"),
+            "indFinal": _t(ibs, "indFinal"), "indDest": _t(dps, "indDest") or _t(ibs, "indDest"),
+            "finNFSe": _t(dps, "finNFSe") or _t(ibs, "finNFSe")},
         "imovel": ibs is not None and ibs.find(NS + "imovel") is not None,
-        "dest": ibs is not None and _t(ibs, "indDest") == "1",
+        "dest": (_t(dps, "indDest") or _t(ibs, "indDest")) == "1",
         "emit": {"IM": _t(emit, "IM"), "fone": _t(emit, "fone"), "email": _t(emit, "email"),
                  "xLgr": _t(end, "xLgr"), "nro": _t(end, "nro"), "xCpl": _t(end, "xCpl"), "xBairro": _t(end, "xBairro"),
                  "cMun": _t(end, "cMun"), "UF": _t(end, "UF"), "CEP": _t(end, "CEP")},
@@ -144,7 +146,8 @@ def _grupo(key: str, itens: list[tuple[Document, dict]], cap: dict) -> dict:
         ibs_lista.append({"cIndOp": op, "CST": cst, "cClassTrib": cls, "indFinal": fin, "notas": qtd,
                           "de": cs[0] if cs else None, "ate": cs[-1] if cs else None,
                           "cIndOp_descricao": info["tipo"] if info else None,
-                          "cIndOp_local": info["local_dfe"] if info else None})
+                          "cIndOp_local": info["local_dfe"] if info else None,
+                          "cIndOp_fonte": info["fonte"] if info else None})
     pc = Counter((n["cstPisCofins"], n["tpRetPisCofins"]) for n in ns)
     trib = Counter(n["tribISSQN"] for n in ns)
     locais = Counter((n["cLocPrestacao"], n["cLocIncid"]) for n in ns)
@@ -202,7 +205,7 @@ def _grupo(key: str, itens: list[tuple[Document, dict]], cap: dict) -> dict:
             obs.append({"code": "CINDOP_ANEXO_C",
                         "message": f"cIndOp {v['cIndOp']} usado em {v['notas']} nota(s): “{v['cIndOp_descricao']}” "
                                    f"(local no DF-e: {v['cIndOp_local']}). Confirme se descreve esta operação.",
-                        "fonte": "Anexo C — cIndOp"})
+                        "fonte": v["cIndOp_fonte"]})
     sem_ibs = sum(1 for n in ns if not n["ibs"])
     return {
         "origin_key": key, "cTribNac": ctn, "cNBS": nbs,

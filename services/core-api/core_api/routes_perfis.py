@@ -32,7 +32,7 @@ class IbsCbsRegular(Strict):
 
 
 class IbsCbsProfile(Strict):
-    operation_indicator: str = Field(pattern=r"^[0-9]{6}$", description="cIndOp (Anexo C)")
+    operation_indicator: str = Field(pattern=r"^[0-9]{6}$", description="cIndOp (Anexo C; com a NT 009, Anexo VII)")
     cst: str = Field(pattern=r"^[0-9]{3}$", description="CST = 3 primeiros dígitos do cClassTrib (E0959)")
     class_code: str = Field(pattern=r"^[0-9]{6}$", description="cClassTrib (tabela oficial para NFS-e)")
     personal_use: str | None = Field(None, pattern="^[01]$", description="indFinal")
@@ -91,7 +91,7 @@ def _check_codes(data: dict) -> None:
     ibs = data.get("ibs_cbs")
     if ibs:
         if not dominios.cindop_valido(ibs["operation_indicator"]):
-            errs.append({"field": "ibs_cbs.operation_indicator", "code": "E0901", "message": "cIndOp fora do Anexo C."})
+            errs.append({"field": "ibs_cbs.operation_indicator", "code": "E0901", "message": "cIndOp fora das tabelas oficiais (Anexo C nem Anexo VII da NT 009)."})
         c = ps.classificacao(ibs["class_code"])
         if c is None:
             errs.append({"field": "ibs_cbs.class_code", "code": "E0958",
@@ -556,7 +556,7 @@ def _codigos_invalidos(op_: OperationIn) -> list[dict]:
         errs.append({"field": "issqn_taxation", "code": "INVALID", "message": "tribISSQN inválido."})
     ibs = op_.ibs_cbs or {}
     if ibs.get("operation_indicator") and not dominios.cindop_valido(ibs["operation_indicator"]):
-        errs.append({"field": "ibs_cbs.operation_indicator", "code": "E0901", "message": "cIndOp fora do Anexo C."})
+        errs.append({"field": "ibs_cbs.operation_indicator", "code": "E0901", "message": "cIndOp fora das tabelas oficiais (Anexo C nem Anexo VII da NT 009)."})
     c = ps.classificacao(ibs.get("class_code")) if ibs.get("class_code") else None
     if ibs.get("class_code") and c is None:
         errs.append({"field": "ibs_cbs.class_code", "code": "E0958",

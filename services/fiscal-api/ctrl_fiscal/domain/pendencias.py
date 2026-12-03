@@ -30,7 +30,7 @@ CAMPOS: list[tuple[str, str, str, str | None, str | None]] = [
     ("competence", "Datas", "Competência", "dCompet", "draft"),
     ("service_date", "Datas", "Data da prestação (dCompet)", "dCompet", "draft"),
     ("amount", "Valores", "Valor do serviço", "valores/vServPrest/vServ", "draft"),
-    ("deductions", "Valores", "Deduções/reduções", "valores/vDedRed", "draft"),
+    ("deductions", "Valores", "Deduções/reduções", "valores/vDedRed (NT 009: valores/vAjusteBC)", "draft"),
     ("unconditional_discount", "Valores", "Desconto incondicionado", "valores/vDescCondIncond/vDescIncond", "draft"),
     ("conditional_discount", "Valores", "Desconto condicionado", "valores/vDescCondIncond/vDescCond", "draft"),
     ("service.description", "Serviço", "Descrição do serviço", "serv/cServ/xDescServ", "draft"),
@@ -58,9 +58,10 @@ CAMPOS: list[tuple[str, str, str, str | None, str | None]] = [
     ("tax_settings.ibs_cbs.operation_indicator", "IBS/CBS", "Indicador da operação (cIndOp)", "IBSCBS/cIndOp", "draft"),
     ("tax_settings.ibs_cbs.regular", "IBS/CBS", "Tributação regular (gTribRegular)",
      "IBSCBS/valores/trib/gIBSCBS/gTribRegular", "draft"),
-    ("tax_settings.ibs_cbs.cst", "IBS/CBS", "CST do IBS/CBS", "IBSCBS/valores/trib/gIBSCBS/CST", "draft"),
+    ("tax_settings.ibs_cbs.cst", "IBS/CBS", "CST do IBS/CBS",
+     "IBSCBS/valores/trib/gIBSCBS/CST (NT 009: IBSCBS/valores/trib/CST)", "draft"),
     ("tax_settings.ibs_cbs.class_code", "IBS/CBS", "Classificação tributária (cClassTrib)",
-     "IBSCBS/valores/trib/gIBSCBS/cClassTrib", "draft"),
+     "IBSCBS/valores/trib/gIBSCBS/cClassTrib (NT 009: IBSCBS/valores/trib/cClassTrib)", "draft"),
     ("tax_settings.ibs_cbs.deferral", "IBS/CBS", "Diferimento (gDif)", "IBSCBS/valores/trib/gIBSCBS/gDif", "draft"),
     ("tax_settings.ibs_cbs.real_estate", "IBS/CBS", "Imóvel (grupo imovel)", "IBSCBS/imovel", "draft"),
     ("tax_settings.ibs_cbs", "IBS/CBS", "Grupo IBS/CBS", "IBSCBS", "draft"),
@@ -81,12 +82,31 @@ ACOES = {
 }
 
 
-@lru_cache(maxsize=1)
-def regras() -> dict:
+@lru_cache(maxsize=2)
+def regras(versao: str = "ANTIGO") -> dict:
+    """Índice das regras do Anexo I: ANTIGO (20260209, leiaute anterior à NT 009) ou NT009 (20261124)."""
     import ctrl_common
 
-    p = Path(ctrl_common.__file__).parent / "dominios" / "regras_anexo_i.json"
-    return json.loads(p.read_text(encoding="utf-8"))
+    nome = "regras_anexo_i_nt009.json" if versao == "NT009" else "regras_anexo_i.json"
+    return json.loads((Path(ctrl_common.__file__).parent / "dominios" / nome).read_text(encoding="utf-8"))
+
+
+FONTES_REGRAS = (("ANTIGO", "Anexo I 20260209 (leiaute anterior à NT 009)"), ("NT009", "Anexo I 20261124 (NT 009)"))
+
+
+def regras_oficiais(regra: str | None) -> list[tuple[str, dict, str]]:
+    """(código, regra, fonte) de cada código de `regra` — um código ("E0237") ou o par antigo/novo quando a NT 009
+    renumerou a regra ("E0438/E0445"). Cada código é procurado no Anexo I anterior e, se não estiver lá, no da NT 009."""
+    if not regra or not re.fullmatch(r"E\d{4}(/E\d{4})*", regra):
+        return []
+    out = []
+    for cod in regra.split("/"):
+        for versao, fonte in FONTES_REGRAS:
+            r = regras(versao)["regras"].get(cod)
+            if r:
+                out.append((cod, r, fonte))
+                break
+    return out
 
 
 def _campo(field: str) -> tuple[str, str, str | None, str | None]:
@@ -104,11 +124,18 @@ def detalhar(issue: dict, draft=None) -> dict:  # noqa: ANN001
         secao, rotulo, destino = "Certificado digital", "Certificado A1 da empresa", "certificate"
     out = {**issue, "section": secao, "label": rotulo, "blocking": issue.get("severity") == "error"}
     regra = issue.get("rule")
-    oficial = regras()["regras"].get(regra) if regra and re.fullmatch(r"E\d{4}", regra) else None
-    if oficial:
+    oficiais = regras_oficiais(regra)
+    if len(oficiais) == 1:
+        cod, oficial, fonte = oficiais[0]
         out.update(reason=oficial["regra"], official_message=oficial["mensagem"],
-                   reason_source=f"Anexo I (RN DPS/NFS-e v1.01) — regra {regra} ({oficial['efeito']})",
+                   reason_source=f"{fonte} (RN DPS/NFS-e v1.01) — regra {cod} ({oficial['efeito']})",
                    xml_path=oficial["elemento"].removeprefix("NFSe/infNFSe/"))
+    elif oficiais:
+        # Regra renumerada pela NT 009: os dois textos oficiais, cada um com a sua fonte, sem fundir nem resumir.
+        out.update(reason=" | ".join(f"{cod}: {o['regra']}" for cod, o, _ in oficiais),
+                   official_message=" | ".join(f"{cod}: {o['mensagem']}" for cod, o, _ in oficiais),
+                   reason_source="; ".join(f"{f} — regra {cod} ({o['efeito']})" for cod, o, f in oficiais),
+                   xml_path=" | ".join(dict.fromkeys(o["elemento"].removeprefix("NFSe/infNFSe/") for _, o, _ in oficiais)))
     else:
         out.update(reason=None, official_message=None,
                    reason_source=("Nota de referência (XML oficial)" if regra else
