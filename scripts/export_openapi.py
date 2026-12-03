@@ -15,7 +15,7 @@ for sub in ("services/shared", "services/core-api", "services/fiscal-api"):
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 
-CONTRACT_VERSION = "0.9.4"
+CONTRACT_VERSION = "0.9.5"
 
 
 def main() -> None:

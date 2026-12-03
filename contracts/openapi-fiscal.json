@@ -3,7 +3,7 @@
   "info": {
     "title": "CTRL Fiscal — Fiscal API",
     "description": "NFS-e: documentos emitidos/recebidos, rascunhos, lotes agendados, importação, exportação e sincronização ADN. Ambiente `mock` é SIMULAÇÃO local, sem validade fiscal.",
-    "version": "0.9.4",
+    "version": "0.9.5",
     "x-contract": "CTRL Fiscal contrato compartilhado v0.9"
   },
   "paths": {
@@ -4883,7 +4883,7 @@
         "tags": [
           "documents"
         ],
-        "summary": "Download em lote (ZIP) de PDF/XML por job assíncrono; conjunto fixado na criação.",
+        "summary": "Download individual ou em lote (PDFs, PDF único, planilha, pacote completo ou XML) por job assíncrono; conjunto fixado na criação.",
         "operationId": "create_bundle_api_fiscal_v1_companies__company_id__documents_bundles_post",
         "parameters": [
           {
@@ -5203,9 +5203,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Arquivo XLSX",
+            "description": "Arquivo do job (XLSX, ZIP ou PDF)",
             "content": {
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
+              "application/zip": {},
+              "application/pdf": {}
             }
           },
           "401": {
@@ -5483,7 +5485,9 @@
           "200": {
             "description": "Arquivo do job",
             "content": {
-              "application/zip": {}
+              "application/zip": {},
+              "application/pdf": {},
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
             }
           },
           "403": {
@@ -7931,10 +7935,14 @@
             "type": "string",
             "enum": [
               "PDF",
+              "PDF_MERGED",
+              "XLSX",
+              "FULL",
               "XML",
               "PDF_XML"
             ],
-            "title": "Format"
+            "title": "Format",
+            "description": "PDF: ZIP com o DANFSe de cada nota; PDF_MERGED: um PDF com o resumo do CTRL Fiscal e os DANFSe reunidos; XLSX: planilha consolidada (uma linha por nota, totais); FULL: ZIP com PDFs, XMLs originais e planilha; XML: só os XMLs originais; PDF_XML: ZIP com PDF e XML."
           },
           "environment": {
             "anyOf": [
