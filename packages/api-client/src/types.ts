@@ -706,7 +706,11 @@ export interface ApproxTax {
 export interface IbsCbsRegular { cst: string; class_code: string }
 export interface IbsCbsDeferral { uf: string; mun: string; cbs: string }
 /** IBSCBS/imovel: bem imóvel da operação (cIndOp 020101/020201/020301 fora dos subitens de obra). ≠ serv/obra. */
-export interface IbsCbsRealEstate { registration?: string | null; cib?: string | null; address?: ObraAddress | null }
+export interface IbsCbsRealEstate {
+  /** cMun (IBGE) do imóvel — obrigatório no leiaute da NT 009. */
+  municipality_code?: string | null;
+  registration?: string | null; cib?: string | null; address?: ObraAddress | null;
+}
 export interface RecipientAddress {
   municipality_code: string;
   postal_code: string;

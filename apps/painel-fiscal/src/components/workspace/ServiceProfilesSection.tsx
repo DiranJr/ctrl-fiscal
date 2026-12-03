@@ -607,7 +607,7 @@ export const ServiceProfilesSection: React.FC = () => {
             <div className="pf-form-grid">
               <Input label="Indicador da operação (cIndOp)" inputMode="numeric" maxLength={6} value={form.operation_indicator}
                 onChange={(e) => setForm((f) => ({ ...f, operation_indicator: e.target.value.replace(/\D/g, '') }))}
-                error={errors['ibs_cbs.operation_indicator']} helperText="Anexo C (6 dígitos)." />
+                error={errors['ibs_cbs.operation_indicator']} helperText="Tabela oficial: Anexo C ou Anexo VII da NT 009 (6 dígitos)." />
               <Select label="Classificação (cClassTrib)" value={form.class_code}
                 onChange={(e) => {
                   const c = classes.find((x) => x.codigo === e.target.value);

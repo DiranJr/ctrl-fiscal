@@ -12,7 +12,7 @@ export type RecipientDocType = '' | 'CNPJ' | 'CPF' | 'NIF' | 'NO_NIF';
 export interface IbsCbsGroupsState {
   regular: { class_code: string; cst: string };
   deferral: { uf: string; mun: string; cbs: string };
-  real_estate: { mode: RealEstateMode; registration: string; cib: string; address: EnderecoState };
+  real_estate: { mode: RealEstateMode; municipality_code: string; registration: string; cib: string; address: EnderecoState };
   recipient: {
     enabled: boolean;
     document_type: RecipientDocType;
@@ -31,7 +31,7 @@ export interface IbsCbsGroupsState {
 export const EMPTY_IBS_GROUPS: IbsCbsGroupsState = {
   regular: { class_code: '', cst: '' },
   deferral: { uf: '', mun: '', cbs: '' },
-  real_estate: { mode: '', registration: '', cib: '', address: EMPTY_ENDERECO },
+  real_estate: { mode: '', municipality_code: '', registration: '', cib: '', address: EMPTY_ENDERECO },
   recipient: {
     enabled: false, document_type: '', document: '', no_nif_reason: '', name: '', phone: '', email: '',
     with_address: false, address: EMPTY_ENDERECO,
@@ -39,8 +39,9 @@ export const EMPTY_IBS_GROUPS: IbsCbsGroupsState = {
   presumed_credit: '',
 };
 
-/** cIndOp de operações com bem imóvel e subitens de obra em que o grupo imovel não se aplica (E0928/E0931/E0932). */
-export const CINDOP_IMOVEL = ['020101', '020201', '020301'];
+/** cIndOp de operações com bem imóvel e subitens de obra em que o grupo imovel não se aplica (E0928/E0931/E0932).
+ *  União do Anexo I anterior (020101/020201/020301) com o da NT 009 (acrescenta 020202 e 020401). */
+export const CINDOP_IMOVEL = ['020101', '020201', '020202', '020301', '020401'];
 export const SUBITENS_OBRA_SEM_IMOVEL = ['070201', '070202', '070401', '070501', '070502', '070601', '070602', '070701', '070801', '071701', '071901'];
 
 const digits = (v: string | null | undefined) => (v || '').replace(/\D/g, '');
@@ -53,7 +54,8 @@ export const isRealEstateRelevant = (operationIndicator: string, nationalCode: s
 export const regularHasValue = (g: IbsCbsGroupsState) => !!g.regular.class_code;
 export const deferralHasValue = (g: IbsCbsGroupsState) => !!(g.deferral.uf.trim() || g.deferral.mun.trim() || g.deferral.cbs.trim());
 export const realEstateHasValue = (g: IbsCbsGroupsState) =>
-  g.real_estate.mode !== '' || !!g.real_estate.registration.trim() || !!g.real_estate.cib.trim() || enderecoHasValue(g.real_estate.address);
+  g.real_estate.mode !== '' || !!g.real_estate.municipality_code.trim() || !!g.real_estate.registration.trim() ||
+  !!g.real_estate.cib.trim() || enderecoHasValue(g.real_estate.address);
 
 export function groupsFromIbs(ibs?: IbsCbs | null): IbsCbsGroupsState {
   if (!ibs) return EMPTY_IBS_GROUPS;
@@ -64,6 +66,7 @@ export function groupsFromIbs(ibs?: IbsCbs | null): IbsCbsGroupsState {
     deferral: { uf: ibs.deferral?.uf || '', mun: ibs.deferral?.mun || '', cbs: ibs.deferral?.cbs || '' },
     real_estate: {
       mode: re?.cib ? 'cib' : re?.address ? 'address' : '',
+      municipality_code: re?.municipality_code || '',
       registration: re?.registration || '',
       cib: re?.cib || '',
       address: enderecoFrom(re?.address),
@@ -94,6 +97,7 @@ export function applyGroups(base: IbsCbs, g: IbsCbsGroupsState): IbsCbs {
   if (realEstateHasValue(g)) {
     const re = g.real_estate;
     out.real_estate = {
+      ...(digits(re.municipality_code) ? { municipality_code: digits(re.municipality_code) } : {}),
       ...(re.registration.trim() ? { registration: re.registration.trim() } : {}),
       ...(re.mode === 'cib' ? { cib: re.cib.trim() } : {}),
       ...(re.mode === 'address' ? { address: enderecoToObraAddress(re.address) } : {}),
@@ -132,6 +136,7 @@ export function validateGroups(g: IbsCbsGroupsState): Record<string, string> {
   if (realEstateHasValue(g)) {
     const re = g.real_estate;
     if (re.mode === '') out[`${p}.real_estate`] = 'Escolha a identificação do imóvel: cCIB ou endereço.';
+    if (!/^\d{7}$/.test(digits(re.municipality_code))) out[`${p}.real_estate.municipality_code`] = 'Informe o código IBGE do município do imóvel (7 dígitos).';
     if (re.mode === 'cib' && !/^[0-9A-Za-z]{8}$/.test(re.cib.trim())) out[`${p}.real_estate.cib`] = 'O cCIB tem exatamente 8 letras ou números.';
     if (re.mode === 'address') Object.assign(out, validateEndereco(re.address, `${p}.real_estate.address`));
     if (re.registration.trim().length > 30) out[`${p}.real_estate.registration`] = 'Até 30 caracteres.';
@@ -248,7 +253,7 @@ export const IbsCbsGruposFields: React.FC<{
 
       {(realEstateRelevant || realEstateHasValue(value)) && (
         <Panel title="Bem imóvel da operação (imovel)"
-          help="Exigido quando a operação (cIndOp 020101, 020201 ou 020301) envolve um imóvel e o serviço não é subitem de obra (E0932); não admitido nos subitens de obra (E0931) nem nas demais operações (E0928). Não é o grupo “obra” do serviço.">
+          help="Exigido quando a operação (cIndOp 020101, 020201, 020202, 020301 ou 020401) envolve um imóvel e o serviço não é subitem de obra (E0932); não admitido nos subitens de obra (E0931) nem nas demais operações (E0928). Não é o grupo “obra” do serviço.">
           {!realEstateRelevant && (
             <Notice variant="warning" title="A operação atual não admite o grupo imóvel (E0928/E0931)"
               action={<Button size="sm" variant="outline" onClick={() => onChange({ ...value, real_estate: EMPTY_IBS_GROUPS.real_estate })}>Remover grupo</Button>}>
@@ -256,6 +261,10 @@ export const IbsCbsGruposFields: React.FC<{
             </Notice>
           )}
           <div className="pf-form-grid">
+            <Input label="Município do imóvel (IBGE) *" value={re.municipality_code} inputMode="numeric" maxLength={7}
+              onChange={(e) => setRe({ municipality_code: e.target.value.replace(/\D/g, '') })}
+              error={err('real_estate.municipality_code')}
+              helperText="imovel/cMun, obrigatório no leiaute da NT 009. Não é deduzido do endereço." />
             <Select label="Identificação do imóvel *" value={re.mode}
               onChange={(e) => setRe({ mode: e.target.value as RealEstateMode })}
               error={err('real_estate')} helperText="Escolha uma só forma: cCIB ou endereço."

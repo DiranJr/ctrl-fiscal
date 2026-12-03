@@ -177,6 +177,8 @@ As principais:
 | `NFSE_PRODUCTION_EMISSION_ENABLED` | Emissão em produção, independente do cancelamento (padrão `false`, também nos exemplos); ligada explicitamente só na instalação operacional autorizada. |
 | `TRUSTED_PROXY_IP` | Único endereço cujo `X-Forwarded-For`/`X-Forwarded-Proto` o gateway aceita (`0.0.0.0` = nenhum; na VPS `10.250.250.1`). |
 | `NFSE_MOCK_ENABLED` | Governo simulado; somente testes. |
+| `NFSE_LEIAUTE_RESTRICTED`, `NFSE_LEIAUTE_PRODUCTION` | Estrutura da DPS por ambiente: `ANTIGO` ou `NT009` (NT SE/CGNFS-e 009, mesma `versao="1.01"`). Padrões: Produção Restrita `NT009`, produção `ANTIGO`. Escolhida no instante do envio, nunca pela competência. |
+| `NFSE_LEIAUTE_PRODUCTION_NT009_DESDE` | Instante ISO-8601 com fuso (ex.: `2026-12-07T00:00:00-03:00`) a partir do qual a produção usa `NT009`, com `NFSE_LEIAUTE_PRODUCTION=ANTIGO`. Vazio = sem troca agendada. |
 | `DANFSE_FONT_DIR` | Pasta com fontes licenciadas do DANFSe (opcional). |
 | `SECRETS_DIR` | Pasta dos arquivos de segredo. |
 | `VERSAO`, `DOMINIO`, `COMPOSE_PROFILES`, `DB_POOL_*` | Somente VPS (ver abaixo). |
@@ -296,6 +298,13 @@ migrado. Para voltar `fiscal-api`/`painel-fiscal` ou `core-api` a uma imagem ant
 `deploy/rollback.sh --registro <registro> <serviços> --aceitar-banco-a-frente`, que só aceita se a revisão do banco
 descende da cabeça da imagem e lista as migrações à frente antes da confirmação. Enquanto a versão anterior estiver
 em uso, rascunhos excluídos voltam a aparecer e só o SUPER_ADMIN cria workspaces. Não use `alembic downgrade`.
+
+Migração nfse **0005** (NT 009: tentativas de envio com o XML assinado de cada transmissão) só cria a tabela
+`submission_attempts`: a versão anterior do `nfse-api` a ignora e funciona com o banco migrado (voltar com
+`--aceitar-banco-a-frente`; as tentativas gravadas ficam preservadas). Voltar a imagem **não** volta o leiaute
+aceito pelo Sistema Nacional: depois que o órgão implantar a NT 009 em produção, a imagem anterior só monta a
+estrutura antiga, que o servidor provavelmente recusará por esquema (E1235; inferido do XSD, ainda não
+confirmado no servidor oficial). Nesse caso o caminho é corrigir para frente.
 
 **Atualizar só os arquivos de implantação** (sem copiar a árvore): na máquina de build,
 `deploy/empacotar-arquivos.sh <commit>`; na VPS, extraia o pacote e rode `./instalar-arquivos.sh` (só confere e

@@ -198,6 +198,11 @@ services:
       NFSE_PRODUCTION_EMISSION_ENABLED: ${NFSE_PRODUCTION_EMISSION_ENABLED:-false}
       # Mock só em testes automatizados; em execução fica desligado (sem fallback).
       NFSE_MOCK_ENABLED: ${NFSE_MOCK_ENABLED:-false}
+      # Estrutura da DPS (NT 009) por ambiente: ANTIGO | NT009. Produção só muda por decisão explícita da operação;
+      # NFSE_LEIAUTE_PRODUCTION_NT009_DESDE (ISO-8601 com fuso) agenda a troca sem ativá-la antes da hora.
+      NFSE_LEIAUTE_RESTRICTED: ${NFSE_LEIAUTE_RESTRICTED:-NT009}
+      NFSE_LEIAUTE_PRODUCTION: ${NFSE_LEIAUTE_PRODUCTION:-ANTIGO}
+      NFSE_LEIAUTE_PRODUCTION_NT009_DESDE: ${NFSE_LEIAUTE_PRODUCTION_NT009_DESDE:-}
       NFSE_MOCK_PAGE_SIZE: ${NFSE_MOCK_PAGE_SIZE:-3}
     secrets: [nfse_db_password, nfse_vault_key, internal_fiscal_worker_to_nfse, internal_core_to_nfse]
     depends_on:

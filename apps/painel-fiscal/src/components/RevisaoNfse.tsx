@@ -78,7 +78,7 @@ const ibsGroups = (ibs: IbsCbs): React.ReactNode[] => {
   if (ibs.real_estate) {
     const re = ibs.real_estate;
     const ident = re.cib ? `cCIB ${re.cib}` : re.address ? `${re.address.street}, ${re.address.number} — ${re.address.district}, CEP ${re.address.postal_code}` : '';
-    out.push(<Row key="im" k="Imóvel da operação" v={`${ident}${re.registration ? ` · Inscrição ${re.registration}` : ''}`} />);
+    out.push(<Row key="im" k="Imóvel da operação" v={`${ident}${re.municipality_code ? ` · Município IBGE ${re.municipality_code}` : ''}${re.registration ? ` · Inscrição ${re.registration}` : ''}`} />);
   }
   if (ibs.recipient) {
     const r = ibs.recipient;

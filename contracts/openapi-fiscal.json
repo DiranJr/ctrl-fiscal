@@ -3,7 +3,7 @@
   "info": {
     "title": "CTRL Fiscal — Fiscal API",
     "description": "NFS-e: documentos emitidos/recebidos, rascunhos, lotes agendados, importação, exportação e sincronização ADN. Ambiente `mock` é SIMULAÇÃO local, sem validade fiscal.",
-    "version": "0.9.5",
+    "version": "0.9.6",
     "x-contract": "CTRL Fiscal contrato compartilhado v0.9"
   },
   "paths": {
@@ -8192,7 +8192,7 @@
         "properties": {
           "access_key": {
             "type": "string",
-            "pattern": "^[0-9]{6}[0-9A-Z]{14}[0-9]{30}$",
+            "pattern": "^(?:[0-9]{6}[0-9A-Z]{14}[0-9]{30}|[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9])$",
             "title": "Access Key"
           },
           "environment": {
@@ -11331,6 +11331,19 @@
       },
       "IbsCbsRealEstate": {
         "properties": {
+          "municipality_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{7}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Municipality Code",
+            "description": "cMun (IBGE) do imóvel — obrigatório no leiaute da NT 009."
+          },
           "registration": {
             "anyOf": [
               {
@@ -11373,7 +11386,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "IbsCbsRealEstate",
-        "description": "imovel (TCRTCInfoImovel): bem imóvel objeto da operação — cIndOp 020101/020201/020301 FORA dos subitens de\nobra (E0932); proibido nos subitens de obra (E0931) e nas demais operações (E0928). Não confundir com serv/obra."
+        "description": "imovel (TCRTCInfoImovel): bem imóvel objeto da operação — cIndOp de imóveis (020101/020201/020301; NT 009 também\n020202/020401) FORA dos subitens de obra (E0932); proibido nos subitens de obra (E0931) e nas demais operações\n(E0928). Não confundir com serv/obra."
       },
       "IbsCbsRecipient": {
         "properties": {

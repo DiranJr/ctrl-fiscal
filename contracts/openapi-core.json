@@ -3,7 +3,7 @@
   "info": {
     "title": "CTRL Fiscal — Core API",
     "description": "Autenticação, empresas, clientes e autorização. Contrato canônico para o frontend.",
-    "version": "0.9.5",
+    "version": "0.9.6",
     "x-contract": "CTRL Fiscal contrato compartilhado v0.9"
   },
   "paths": {
@@ -6733,7 +6733,7 @@
             "type": "string",
             "pattern": "^[0-9]{6}$",
             "title": "Operation Indicator",
-            "description": "cIndOp (Anexo C)"
+            "description": "cIndOp (Anexo C; com a NT 009, Anexo VII)"
           },
           "cst": {
             "type": "string",

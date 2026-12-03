@@ -42,7 +42,7 @@ export const IbsCbsFields: React.FC<{
         <Input label="Indicador da operação (cIndOp) *" value={value.operation_indicator} inputMode="numeric" maxLength={6}
           onChange={(e) => onChange({ ...value, operation_indicator: e.target.value.replace(/\D/g, '') })}
           error={errors['tax_settings.ibs_cbs.operation_indicator']}
-          helperText="6 dígitos do Anexo C, definidos pela contabilidade para este serviço." />
+          helperText="6 dígitos da tabela oficial (Anexo C; com a NT 009, Anexo VII), definidos pela contabilidade para este serviço." />
         <Select label="Classificação tributária (cClassTrib) *" value={value.class_code}
           disabled={!items.length}
           onChange={(e) => {
