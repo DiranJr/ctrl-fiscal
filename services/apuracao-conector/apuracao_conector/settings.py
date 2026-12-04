@@ -47,9 +47,11 @@ class ConectorSettings:
             chaves = ler_chaves(secret("APURACAO_COFRE_CHAVES", required=False))
         except ValueError as exc:
             raise ConfigError(str(exc)) from None
+        # Chave atual (a que cifra): APURACAO_COFRE_CHAVE_ATUAL, se definida; senão a PRIMEIRA do arquivo. Assim a
+        # troca de chave (deploy/apuracao-cofre.sh) só mexe no arquivo do segredo, nunca no .env.
         s = ConectorSettings(
             chaves_cofre=chaves,
-            chave_atual=env("APURACAO_COFRE_CHAVE_ATUAL") or None,
+            chave_atual=env("APURACAO_COFRE_CHAVE_ATUAL") or next(iter(chaves), None),
             app_env=env("APP_ENV", "production"),
             internal_clients=clients,
             simulado_habilitado=env_bool("APURACAO_SIMULADO_ENABLED", False),

@@ -58,9 +58,10 @@ def preparar() -> None:
     for n in ("mysql_root_password", "core_db_password", "core_migrate_db_password", "fiscal_db_password",
               "fiscal_migrate_db_password", "nfse_db_password", "nfse_migrate_db_password", "csrf_secret",
               "internal_fiscal_api_to_core", "internal_fiscal_worker_to_core", "internal_fiscal_worker_to_nfse",
-              "internal_core_to_nfse"):
+              "internal_core_to_nfse", "internal_core_to_apuracao", "internal_fiscal_worker_to_apuracao"):
         put(f"{n}.txt", secrets.token_hex(32))
     put("nfse_vault_key.txt", base64.b64encode(os.urandom(32)).decode())
+    put("apuracao_cofre_chaves.txt", "kdesc:" + base64.b64encode(os.urandom(32)).decode())
     if not (SEC / "jwt_private_key.pem").exists():
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey

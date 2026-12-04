@@ -7,6 +7,7 @@ governo simulado quando habilitado (testes/desenvolvimento).
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import logging
 from typing import Literal
@@ -147,6 +148,16 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
             return cred_mod.cifrar(cofre, body.dono(), cred_mod.Credencial(body.client_id, body.client_secret))
         except CofreIndisponivel:
             raise ProblemError(503, "COFRE_INDISPONIVEL", "Cofre do conector sem chave configurada.") from None
+
+    @app.post("/internal/v1/credenciais/verificar")
+    def verificar(body: EnvelopeIn, request: Request) -> dict:
+        """Conferência do cofre (backup, restauração, troca de chave): só ABRE o envelope com as chaves daqui e o
+        mesmo dono. Não chama o órgão, não devolve a credencial e não muda nada."""
+        auth.authenticate(request, "credenciais:write")
+        cred = abrir(body)
+        kid = Cofre.kid_de(base64.b64decode(body.envelope, validate=True))
+        return {"abre": True, "kid": kid, "chave_atual": cofre.atual, "precisa_recifrar": kid != cofre.atual,
+                "impressao": cred.impressao()}
 
     @app.post("/internal/v1/credenciais/recifrar")
     def recifrar(body: EnvelopeIn, request: Request) -> dict:

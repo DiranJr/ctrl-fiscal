@@ -9,6 +9,10 @@
 #   sudo deploy/gerar-segredos.sh --chave-cofre /caminho/nfse_vault_key.txt   # MIGRAÇÃO mínima: só a chave do
 #        cofre vem da origem; os demais segredos são novos (as sessões antigas expiram)
 #   sudo deploy/gerar-segredos.sh --nova-chave-cofre                          # instalação NOVA, sem certificados
+#   sudo deploy/gerar-segredos.sh                                             # ATUALIZAÇÃO de uma VPS já instalada:
+#        mantém todos os existentes e cria só os que faltam (ex.: os três da apuração assistida, abaixo)
+#   sudo deploy/gerar-segredos.sh --nova-chave-apuracao                       # só se a chave do cofre da apuração
+#        se perdeu E não há cópia na custódia: as credenciais CBS já cifradas terão de ser recadastradas na tela
 #
 # - Pasta: SECRETS_DIR do .env (padrão /opt/ctrlfiscal/segredos), dono root, modo 700. Fora do repositório.
 # - NUNCA sobrescreve um arquivo existente e NUNCA imprime valores.
@@ -19,6 +23,12 @@
 # - nfse_vault_key cifra os PFX dos certificados no banco ctrl_nfse. Sem a MESMA chave da origem, os
 #   certificados migrados NÃO abrem. Por isso este script não inventa essa chave sem ordem explícita.
 # - Senhas do MySQL só valem na PRIMEIRA subida do volume (infra/mysql/init). Trocar depois exige ALTER USER.
+# - Apuração assistida: apuracao_cofre_chaves.txt ("kid:base64" de 32 bytes; a PRIMEIRA chave listada cifra) abre
+#   as credenciais CBS guardadas cifradas em ctrl_core.apuracao_modulos; internal_core_to_apuracao.txt e
+#   internal_fiscal_worker_to_apuracao.txt identificam core e worker no conector. A chave do cofre NÃO entra no
+#   backup do banco: guarde uma cópia junto com a nfse_vault_key (custódia). Se o banco já tem credenciais cifradas
+#   e a chave sumiu, este script RECUSA criar outra (restaure a cópia com --importar-de) salvo --nova-chave-apuracao.
+#   Troca de chave sem parada: deploy/apuracao-cofre.sh.
 # =============================================================================================================
 set -euo pipefail
 # shellcheck source=deploy/comum.sh
@@ -32,14 +42,17 @@ IMPORTAR_DE=""
 NOMES=(mysql_root_password.txt core_db_password.txt core_migrate_db_password.txt fiscal_db_password.txt
        fiscal_migrate_db_password.txt nfse_db_password.txt nfse_migrate_db_password.txt jwt_private_key.pem
        jwt_public_key.pem csrf_secret.txt internal_fiscal_api_to_core.txt internal_fiscal_worker_to_core.txt
-       internal_fiscal_worker_to_nfse.txt internal_core_to_nfse.txt nfse_vault_key.txt)
+       internal_fiscal_worker_to_nfse.txt internal_core_to_nfse.txt nfse_vault_key.txt
+       apuracao_cofre_chaves.txt internal_core_to_apuracao.txt internal_fiscal_worker_to_apuracao.txt)
+NOVA_CHAVE_APURACAO=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --chave-cofre) CHAVE_COFRE="${2:?informe o arquivo da chave do cofre}"; shift 2 ;;
     --nova-chave-cofre) NOVA_CHAVE_COFRE=true; shift ;;
     --importar-de) IMPORTAR_DE="${2:?informe a pasta com os segredos transferidos}"; shift 2 ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    --nova-chave-apuracao) NOVA_CHAVE_APURACAO=true; shift ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) morrer "opção desconhecida: $1" ;;
   esac
 done
@@ -91,9 +104,29 @@ fi
 for nome in mysql_root_password core_db_password core_migrate_db_password fiscal_db_password \
             fiscal_migrate_db_password nfse_db_password nfse_migrate_db_password csrf_secret \
             internal_fiscal_api_to_core internal_fiscal_worker_to_core internal_fiscal_worker_to_nfse \
-            internal_core_to_nfse; do
+            internal_core_to_nfse internal_core_to_apuracao internal_fiscal_worker_to_apuracao; do
   gravar "$nome.txt" hex32
 done
+
+# ---- Chave do cofre da apuração assistida (credenciais CBS) ---------------------------------------------------
+if [[ -e "$SECRETS_DIR/apuracao_cofre_chaves.txt" ]]; then
+  msg "mantido: apuracao_cofre_chaves.txt"
+else
+  cifradas=0
+  if container_rodando "$MYSQL_CONTAINER"; then
+    # Tabela inexistente (versão anterior à apuração) = nenhuma credencial cifrada.
+    cifradas="$(printf 'SELECT COUNT(*) FROM ctrl_core.apuracao_modulos WHERE credencial_envelope IS NOT NULL;\n' \
+      | mysql_exec "$MYSQL_CONTAINER" "$PW_SEGREDO" 2>/dev/null || echo 0)"
+    [[ "$cifradas" =~ ^[0-9]+$ ]] || cifradas=0
+  fi
+  if [[ "$cifradas" -gt 0 ]] && ! $NOVA_CHAVE_APURACAO; then
+    morrer "apuracao_cofre_chaves.txt ausente e o banco tem $cifradas credencial(is) cifrada(s): restaure a chave da custódia (--importar-de <pasta>) ou, sem cópia, use --nova-chave-apuracao e recadastre as credenciais na tela"
+  fi
+  kid="k$(date -u +%Y%m%d%H%M%S)"
+  gravar apuracao_cofre_chaves.txt sh -c 'printf "%s:%s" "$1" "$(openssl rand -base64 32 | tr -d "\r\n")"' _ "$kid"
+  msg "chave do cofre da apuração criada (identificador $kid). Guarde uma cópia na custódia, junto da nfse_vault_key."
+  [[ "$cifradas" -gt 0 ]] && aviso "$cifradas credencial(is) CBS cifrada(s) com a chave anterior NÃO abrirão: recadastre-as na tela"
+fi
 
 # ---- Chave do cofre do conector NFS-e -----------------------------------------------------------------------
 if [[ -e "$SECRETS_DIR/nfse_vault_key.txt" ]]; then

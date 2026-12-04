@@ -24,6 +24,7 @@ ARQUIVOS=(
   deploy/comum.sh deploy/implantar.sh deploy/rollback.sh deploy/versoes.sh deploy/conferir-fila.sh deploy/rtc.sh deploy/rtc-sonda.py
   deploy/compose.prod.yaml deploy/compose.rtc.yaml deploy/env.producao.exemplo
   deploy/empacotar-imagens.sh deploy/empacotar-arquivos.sh deploy/instalar-arquivos.sh
+  deploy/gerar-segredos.sh deploy/apuracao-cofre.sh
   deploy/rtc/Dockerfile deploy/rtc/LICENSE.receitafederal
   compose.yaml LICENSE README.md
 )

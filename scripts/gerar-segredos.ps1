@@ -87,10 +87,12 @@ Write-Host "Gerando segredos (valores não são exibidos)..."
 foreach ($n in 'mysql_root_password', 'core_db_password', 'core_migrate_db_password', 'fiscal_db_password',
                'fiscal_migrate_db_password', 'nfse_db_password', 'nfse_migrate_db_password', 'csrf_secret',
                'internal_fiscal_api_to_core', 'internal_fiscal_worker_to_core', 'internal_fiscal_worker_to_nfse',
-               'internal_core_to_nfse') {
+               'internal_core_to_nfse', 'internal_core_to_apuracao', 'internal_fiscal_worker_to_apuracao') {
     Write-Secret "$n.txt" (New-RandomHex 32)
 }
 Write-Secret 'nfse_vault_key.txt' (New-RandomB64 32)
+# Cofre do conector da apuração assistida: "kid:base64" (a primeira chave cifra). Fora do backup do banco.
+Write-Secret 'apuracao_cofre_chaves.txt' ("k" + (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss') + ":" + (New-RandomB64 32))
 
 # Par Ed25519 do JWT: gerado pela própria imagem do core-api (cryptography), sem dependência no host.
 $priv = Join-Path $SecretsDir 'jwt_private_key.pem'

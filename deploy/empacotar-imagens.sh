@@ -9,7 +9,7 @@
 #
 # Saída (padrão: ./pacotes/, ignorada pelo Git):
 #   ctrlfiscal-imagens-<VERSAO>.tar.gz   docker save de ctrlfiscal/{core-api,fiscal-api,fiscal-worker,nfse-api,
-#                                        web,painel-fiscal}:<VERSAO> + imagens base fixadas por digest
+#                                        web,painel-fiscal,apuracao-conector}:<VERSAO> + imagens base fixadas por digest
 #                                        (mysql:8.4 e nginxinc/nginx-unprivileged:1.28-alpine)
 #   ctrlfiscal-imagens-<VERSAO>.txt      manifesto: commit, data, plataforma, id/rótulos de cada imagem
 #   ctrlfiscal-imagens-<VERSAO>.LICENSE.txt  licença MIT do código do CTRL Fiscal (cópia do LICENSE da raiz)
@@ -41,7 +41,7 @@ msg "construindo ctrlfiscal/*:$VERSAO para $PLATAFORMA (commit $COMMIT)"
 # Valores fictícios do exemplo só satisfazem a interpolação do Compose; nenhum segredo é necessário no build.
 docker compose -p ctrlfiscal-build --project-directory "$RAIZ" --env-file "$RAIZ/deploy/env.producao.exemplo" \
   -f "$RAIZ/compose.yaml" -f "$RAIZ/deploy/compose.prod.yaml" --profile ativo build --pull \
-  core-api fiscal-api fiscal-worker nfse-api web painel-fiscal
+  "${SERVICOS_IMAGEM[@]}"
 
 IMAGENS=()
 for s in "${SERVICOS_IMAGEM[@]}"; do

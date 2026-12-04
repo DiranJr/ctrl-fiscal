@@ -72,10 +72,17 @@ SECRETS_DIR="$(env_valor SECRETS_DIR)"
 for s in mysql_root_password.txt core_db_password.txt jwt_private_key.pem jwt_public_key.pem csrf_secret.txt nfse_vault_key.txt; do
   [[ -s "$SECRETS_DIR/$s" ]] || morrer "segredo ausente: $SECRETS_DIR/$s (rode deploy/gerar-segredos.sh)"
 done
+# Conector da apuração assistida (desde a versão que o inclui na instalação): cofre e chaves de serviço próprias.
+# O gerar-segredos.sh cria SÓ os que faltam e não toca nos demais.
+for s in apuracao_cofre_chaves.txt internal_core_to_apuracao.txt internal_fiscal_worker_to_apuracao.txt; do
+  [[ -s "$SECRETS_DIR/$s" ]] || morrer "segredo da apuração ausente: $SECRETS_DIR/$s. Rode: deploy/gerar-segredos.sh (cria só os que faltam; nada é sobrescrito)"
+done
 [[ "$(stat -c %a "$SECRETS_DIR")" == "700" ]] || morrer "$SECRETS_DIR precisa de modo 700"
 
 [[ "$(env_valor NFSE_MOCK_ENABLED false)" == "false" ]] || morrer "NFSE_MOCK_ENABLED precisa ser false em produção"
 [[ "$(env_valor ALLOW_INSECURE_DEV_COOKIE false)" == "false" ]] || morrer "ALLOW_INSECURE_DEV_COOKIE precisa ser false"
+# A sobreposição de produção já fixa o valor em false; a recusa explícita evita a impressão de que ele valeria.
+[[ "$(env_valor APURACAO_SIMULADO_ENABLED false)" == "false" ]] || morrer "APURACAO_SIMULADO_ENABLED precisa ser false em produção (governo simulado só em teste)"
 
 # ---------------------------------------------------------------------------------------------- registro
 # Antes de qualquer ação: o que está instalado AGORA (ID de cada imagem em execução, revisões dos bancos, VERSAO*
@@ -135,6 +142,8 @@ Plano de implantação do CTRL Fiscal (projeto Compose: $PROJETO)
   registro     : $REGISTRO_ANTES
                  (rollback por serviço: deploy/rollback.sh --registro $(basename "$REGISTRO_ANTES"))
   por serviço  : $(POR_SERVICO="$(grep -E '^VERSAO_[A-Z_]+=' "$ENV_FILE" | tr '\n' ' ' || true)"; [[ -n "$POR_SERVICO" ]] && echo "$POR_SERVICO(serão REMOVIDAS: todos vão para $VERSAO_NOVA)" || echo 'nenhuma VERSAO_<SERVIÇO> no .env')
+  apuração     : conector ctrlfiscal/apuracao-conector:$VERSAO_NOVA só na rede interna; real bloqueado em código;
+                 sem governo simulado; ninguém recebe permissão apuracao_* (concessão manual do SUPER_ADMIN)
   calculadora  : $([[ "$(env_valor RTC_CALCULATOR_ENABLED false)" == "true" ]] && echo "LIGADA: ctrlfiscal/rtc-calculator:$VERSAO_NOVA verificada antes de qualquer mudança" || echo 'desligada (para ligar depois: deploy/rtc.sh habilitar)')
 -------------------------------------------------------------------------------
 PLANO
@@ -202,7 +211,7 @@ fi
 # ---------------------------------------------------------------------------------------------- saúde
 msg "verificando saúde"
 falhou=0
-servicos=(core-api fiscal-api nfse-api web painel-fiscal gateway)
+servicos=(core-api fiscal-api nfse-api web painel-fiscal gateway apuracao-conector)
 perfil_ativo && servicos+=(fiscal-worker)
 for s in "${servicos[@]}"; do
   esperar_saudavel "${PROJETO}-${s}-1" 240 || falhou=1

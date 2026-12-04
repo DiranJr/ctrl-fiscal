@@ -104,10 +104,14 @@ services:
       INTERNAL_KEY_FISCAL_WORKER_TO_CORE_FILE: /run/secrets/internal_fiscal_worker_to_core
       INTERNAL_KEY_CORE_TO_NFSE_FILE: /run/secrets/internal_core_to_nfse
       NFSE_API_URL: http://nfse-api:8000
+      # Conector da apuração assistida: o core só cifra (via conector) e guarda o envelope. Sem depends_on de
+      # propósito: conector parado ou cofre sem chave aparece na tela como "indisponível"; o core continua no ar.
+      APURACAO_CONECTOR_URL: http://apuracao-conector:8000
+      INTERNAL_KEY_CORE_TO_APURACAO_FILE: /run/secrets/internal_core_to_apuracao
       # X-Real-IP só é aceito de conexões vindas do gateway (limites de tentativa por IP).
       TRUSTED_PROXY_HOSTS: gateway
     secrets: [core_db_password, jwt_private_key, jwt_public_key, csrf_secret, internal_fiscal_api_to_core,
-              internal_fiscal_worker_to_core, internal_core_to_nfse]
+              internal_fiscal_worker_to_core, internal_core_to_nfse, internal_core_to_apuracao]
     depends_on:
       core-migrate: {condition: service_completed_successfully}
     # apigw: rede exclusiva gateway↔APIs (os frontends não alcançam /internal das APIs).
@@ -167,7 +171,11 @@ services:
       SYNC_INTERVAL_HOURS: "12"
       EMISSION_MAX_IN_FLIGHT: ${EMISSION_MAX_IN_FLIGHT:-10}
       DPS_SERIES: ${DPS_SERIES:-1}
-    secrets: [fiscal_db_password, internal_fiscal_worker_to_core, internal_fiscal_worker_to_nfse]
+      # Consultas CBS da apuração (só pelo conector). Sem depends_on: conector fora do ar não para o worker.
+      APURACAO_CONECTOR_URL: http://apuracao-conector:8000
+      INTERNAL_KEY_FISCAL_WORKER_TO_APURACAO_FILE: /run/secrets/internal_fiscal_worker_to_apuracao
+    secrets: [fiscal_db_password, internal_fiscal_worker_to_core, internal_fiscal_worker_to_nfse,
+              internal_fiscal_worker_to_apuracao]
     volumes: [exports:/data/exports]
     depends_on:
       fiscal-migrate: {condition: service_completed_successfully}
@@ -211,6 +219,27 @@ services:
     # no transporte) e LCR da cadeia ICP-Brasil validada. Sem portas publicadas; sem rota pelo gateway.
     networks: [backend, egress-oficial]
     deploy: {resources: {limits: {memory: 256m}}}
+
+  # Conector da apuração assistida (CBS/RFB e IBS/CGIBS). Sem banco e sem estado próprio: o cofre é o arquivo
+  # apuracao_cofre_chaves (chaves AES-256-GCM, "kid:base64"; a PRIMEIRA listada cifra, todas decifram) e os
+  # envelopes ficam em ctrl_core.apuracao_modulos (entram no backup do banco; a chave NÃO entra: guarde-a como a
+  # nfse_vault_key). Só a rede interna "backend": sem saída para a internet. Os provedores REAIS estão bloqueados em
+  # código nesta versão; o governo SIMULADO só existe fora de produção (APP_ENV=production recusa iniciar com ele).
+  # Ninguém depende dele para subir: credencial ausente, cofre sem chave ou órgão indisponível não derrubam nada.
+  apuracao-conector:
+    <<: *hardening
+    image: ctrlfiscal/apuracao-conector:${IMAGE_TAG:-dev}
+    build: {context: ./services, dockerfile: apuracao-conector/Dockerfile}
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      APURACAO_SIMULADO_ENABLED: ${APURACAO_SIMULADO_ENABLED:-false}
+      APURACAO_COFRE_CHAVES_FILE: /run/secrets/apuracao_cofre_chaves
+      INTERNAL_KEY_CORE_TO_APURACAO_FILE: /run/secrets/internal_core_to_apuracao
+      INTERNAL_KEY_FISCAL_WORKER_TO_APURACAO_FILE: /run/secrets/internal_fiscal_worker_to_apuracao
+    secrets: [apuracao_cofre_chaves, internal_core_to_apuracao, internal_fiscal_worker_to_apuracao]
+    networks: [backend]
+    deploy: {resources: {limits: {memory: 192m}}}
 
   # Seed de demonstração REMOVIDO do ambiente operacional (08/10/2026). core_api.seed só roda em ambiente
   # descartável, com ALLOW_DEMO_SEED=true; nenhuma rotina de startup cria empresas/usuários de demonstração.
@@ -306,3 +335,9 @@ secrets:
     file: ${SECRETS_DIR:-./secrets}/internal_core_to_nfse.txt
   nfse_vault_key:
     file: ${SECRETS_DIR:-./secrets}/nfse_vault_key.txt
+  apuracao_cofre_chaves:
+    file: ${SECRETS_DIR:-./secrets}/apuracao_cofre_chaves.txt
+  internal_core_to_apuracao:
+    file: ${SECRETS_DIR:-./secrets}/internal_core_to_apuracao.txt
+  internal_fiscal_worker_to_apuracao:
+    file: ${SECRETS_DIR:-./secrets}/internal_fiscal_worker_to_apuracao.txt

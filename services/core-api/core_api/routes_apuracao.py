@@ -224,6 +224,10 @@ def bloqueios(c: Company, w: Workspace | None, m: ApuracaoModulo | None, v: Apur
         elif not conector.get("disponivel"):
             add("CONECTOR_INDISPONIVEL", "Conector da apuração indisponível agora.", "instalacao")
         else:
+            if orgao == "CBS" and not (conector.get("cofre") or {}).get("disponivel"):
+                add("COFRE_INDISPONIVEL", "Cofre do conector sem chave: nenhuma credencial pode ser cifrada nem "
+                                          "aberta. O administrador da instalação precisa instalar a chave "
+                                          "(deploy/gerar-segredos.sh ou a cópia da custódia).", "instalacao")
             info = ((conector.get("orgaos") or {}).get(orgao) or {}).get("ambientes", {}).get(ambiente) or {}
             if orgao == "IBS":
                 add("IBS_SOMENTE_ARQUIVO", "IBS por API indisponível (contrato do CGIBS incompleto): use a "
@@ -283,7 +287,10 @@ def config_out(s: Session, c: Company, conector: dict | None, now: datetime) -> 
             "workspace_status": w.status if w else None, "modulos": modulos,
             "vinculos": {a: _vinculo_out(vinc[a]) for a in AMBIENTES},
             "historico_vinculos": [_vinculo_out(v) for v in hist],
-            "conector": None if conector is None else {k: conector.get(k) for k in ("configurado", "disponivel")},
+            "conector": None if conector is None else {
+                "configurado": conector.get("configurado"), "disponivel": conector.get("disponivel"),
+                # Só se o cofre tem chave (nunca o identificador nem a chave): o estado basta para a tela explicar.
+                "cofre_disponivel": bool((conector.get("cofre") or {}).get("disponivel"))},
             "funcoes_desabilitadas": FUNCOES_DESABILITADAS, "portal_credencial": PORTAL,
             "aviso": "A integração real com os órgãos está bloqueada nesta versão: só o governo SIMULADO (ambiente "
                      "Simulação) responde. Nada aqui é apuração oficial."}
