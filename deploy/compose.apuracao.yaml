@@ -5,6 +5,9 @@
 # Segredos novos (gerar fora do repositório, como os demais):
 #   apuracao_cofre_chaves.txt          kid:base64(32 bytes)[,kid2:...]   (chaves AES-256-GCM do cofre do conector)
 #   internal_core_to_apuracao.txt      chave de serviço core-api → conector
+#   internal_fiscal_worker_to_apuracao.txt  chave de serviço fiscal-worker → conector (consultas CBS)
+# Sem esta sobreposição, core e worker funcionam normalmente: a consulta CBS aparece como "conector não configurado"
+# e a importação do arquivo IBS (upload) continua disponível.
 services:
   apuracao-conector:
     image: ctrlfiscal/apuracao-conector:${IMAGE_TAG:-dev}
@@ -24,7 +27,8 @@ services:
       APURACAO_COFRE_CHAVES_FILE: /run/secrets/apuracao_cofre_chaves
       APURACAO_COFRE_CHAVE_ATUAL: ${APURACAO_COFRE_CHAVE_ATUAL:-}
       INTERNAL_KEY_CORE_TO_APURACAO_FILE: /run/secrets/internal_core_to_apuracao
-    secrets: [apuracao_cofre_chaves, internal_core_to_apuracao]
+      INTERNAL_KEY_FISCAL_WORKER_TO_APURACAO_FILE: /run/secrets/internal_fiscal_worker_to_apuracao
+    secrets: [apuracao_cofre_chaves, internal_core_to_apuracao, internal_fiscal_worker_to_apuracao]
     networks: [backend]
     deploy: {resources: {limits: {memory: 192m}}}
   core-api:
@@ -32,8 +36,15 @@ services:
       APURACAO_CONECTOR_URL: http://apuracao-conector:8000
       INTERNAL_KEY_CORE_TO_APURACAO_FILE: /run/secrets/internal_core_to_apuracao
     secrets: [internal_core_to_apuracao]
+  fiscal-worker:
+    environment:
+      APURACAO_CONECTOR_URL: http://apuracao-conector:8000
+      INTERNAL_KEY_FISCAL_WORKER_TO_APURACAO_FILE: /run/secrets/internal_fiscal_worker_to_apuracao
+    secrets: [internal_fiscal_worker_to_apuracao]
 secrets:
   apuracao_cofre_chaves:
     file: ${SECRETS_DIR:-./secrets}/apuracao_cofre_chaves.txt
   internal_core_to_apuracao:
     file: ${SECRETS_DIR:-./secrets}/internal_core_to_apuracao.txt
+  internal_fiscal_worker_to_apuracao:
+    file: ${SECRETS_DIR:-./secrets}/internal_fiscal_worker_to_apuracao.txt

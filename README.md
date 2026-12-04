@@ -64,6 +64,7 @@ liberado e o que continua bloqueado.
 | **Cancelamento** (eventos 101101 e 101103, pedido com confirmação individual e acompanhamento da análise fiscal) | Implementado e testado com governo simulado. Em produção depende de `NFSE_PRODUCTION_CANCELLATION_ENABLED`, **habilitado pelo titular** na configuração da VPS; cada pedido exige confirmação explícita de um usuário com a permissão `cancel`. **Não foi homologado** oficialmente. |
 | **Administração**: usuários, vínculos por empresa, SUPER_ADMIN, link de ativação de uso único, revogação de sessões | Em uso. |
 | **Certificado A1** por workspace: upload do PFX, validação da cadeia ICP-Brasil e LCR, cofre cifrado | Em uso (um certificado ativo por workspace). |
+| **Apuração assistida IBS/CBS** (débitos e créditos CBS, arquivo IBS, cobertura, lacunas, conciliação, exportação) | Implementada e testada **só com o governo simulado**. Integração real com a RFB e o CGIBS **bloqueada em código**; importação do arquivo IBS (upload) disponível. **Nada validado oficialmente.** Ver [Apuração assistida IBS/CBS](#apuração-assistida-ibscbs-integração-real-bloqueada). |
 
 Até o momento a plataforma foi utilizada com **uma única empresa real**.
 
@@ -114,7 +115,9 @@ Até o momento a plataforma foi utilizada com **uma única empresa real**.
   usos, cadeia ICP-Brasil e LCR); o PFX e a sua senha ficam cifrados (AES-256-GCM, chave `nfse_vault_key` fora
   do banco) no banco do conector, e o upload não passa por arquivo temporário no gateway.
 - **Permissões por vínculo** usuário ↔ empresa: `view`, `import`, `sync`, `review`, `prepare`, `schedule`, `emit`,
-  `cancel`, `certificates`, `admin`. Cada operação exige a sua; `cancel` nunca é concedida automaticamente.
+  `cancel`, `certificates`, `admin`, e as da apuração assistida `apuracao_config`, `apuracao_view`,
+  `apuracao_export` e `apuracao_guia` (reservada; guias desabilitadas). Cada operação exige a sua; `cancel` e as
+  permissões da apuração nunca são concedidas automaticamente (nem a quem cria um workspace).
   `SUPER_ADMIN` gerencia usuários, mas não ganha acesso a documentos.
 - Série da DPS e prontidão (certificado, cadastro, parâmetros) são exibidas por workspace.
 
@@ -472,3 +475,40 @@ calculadora temporária isolada, chamada com o cliente do próprio fiscal-api, s
 sonda de dentro dele (se falhar, desliga sozinho). `deploy/rtc.sh desabilitar` recria o fiscal-api sem a
 sobreposição e remove o container: a tela responde "Calculadora indisponível — não habilitada" (503
 `RTC_DISABLED`) e descarta resultados anteriores. Nenhum dado de nota depende dela. Não executar downgrade de banco.
+
+## Apuração assistida IBS/CBS (integração real bloqueada)
+
+Tela **Apuração IBS/CBS** (menu visível só com alguma permissão da apuração) e **Administração → Vínculos da
+apuração** (SUPER_ADMIN). Nada nela é apuração oficial nem guia de pagamento.
+
+- **Habilitação por workspace e ambiente** (core, migração 0008): módulos CBS e IBS desligados por padrão,
+  consulta automática opcional, declaração de que nenhum outro sistema (ERP, contador) consome a cota da raiz.
+  Cada workspace pede o **vínculo à raiz do CNPJ** (admin + `apuracao_config`, confirmando a raiz); o SUPER_ADMIN
+  aprova, recusa ou revoga. Uma raiz tem no máximo um workspace vinculado por ambiente.
+- **Cofre de credenciais**: `client_id`/`client_secret` da RFB são só de gravação; o conector `apuracao-conector`
+  cifra (AES-256-GCM, AAD amarrada a empresa, órgão, ambiente e raiz) e o core guarda só o envelope. Segredo,
+  token e URL assinada nunca voltam à tela, a logs ou a exportações.
+- **Consulta CBS** (fiscal-api + worker, migração fiscal 0013): débitos e créditos, 4 chamadas por API, dia e
+  raiz (slot único no banco: nunca passa do limite, mesmo com vários workers), tíquete acompanhado com espera,
+  arquivo baixado em até 48 h, sha256 conferido e bruto guardado. Pedido com resultado incerto não é reenviado.
+- **Persistência e totais**: registros por identidade candidata com versões (novo, atualizado, igual, conflito,
+  ambíguo); conflitos e ambíguos ficam fora dos totais; campo omitido = 0 por regra do contrato, marcado.
+- **Cobertura e lacunas**: inferidas pelo recorte publicado (8 dias / 3 meses); "carga parcial" sempre que
+  houver trecho não carregado. Período não carregado nunca aparece como 0.
+- **Conciliação** pela chave: documento (vCBS do XML autorizado) × conferência RTC salva × apuração oficial
+  (origem NORMAL). Esta versão não guarda conferências RTC: a coluna fica "sem conferência salva".
+- **IBS**: importação do JSON baixado no portal do CGIBS (MOC v1.10, Anexo I), com operações de outra raiz
+  recusadas. Pendências do CGIBS (hash do extrato, tabela MOV, escopo do ID) exibidas e não presumidas.
+- **Exportação** Excel ou PDF (permissão `apuracao_export`), com cobertura no cabeçalho e marcas "CARGA PARCIAL"
+  e "SIMULAÇÃO".
+
+**Desabilitado nesta versão** (contratos externos incompletos ou não autorizados): consulta CBS real (formato do
+`/token` e URL da produção restrita não publicados), pagamentos e recolhimentos CBS, consulta IBS por API e
+webhook (rota e segurança não especificadas), guias RAD/PCONT. Só o ambiente **Simulação** responde, com o governo
+simulado, que é recusado com `APP_ENV=production`.
+
+**Implantação:** o pacote de produção leva core, fiscal-api e worker com a apuração; sem o conector, a consulta
+CBS aparece como "conector não configurado" e a importação IBS continua disponível. O conector fica fora do
+pacote. Para desenvolvimento, use a sobreposição `deploy/compose.apuracao.yaml` (segredos
+`apuracao_cofre_chaves.txt`, `internal_core_to_apuracao.txt`, `internal_fiscal_worker_to_apuracao.txt`).
+A ativação da NT 009 não depende da apuração.
