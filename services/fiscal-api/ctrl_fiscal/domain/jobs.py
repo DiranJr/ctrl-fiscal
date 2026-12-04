@@ -22,7 +22,7 @@ from .ingest import ingest_xml
 from .leases import fenced_update, lease_free, try_acquire
 
 log = logging.getLogger("ctrl.jobs")
-RUNNABLE = ("IMPORT", "EXPORT", "BUNDLE")
+RUNNABLE = ("IMPORT", "EXPORT", "BUNDLE", "APURACAO")
 MAX_JOB_ATTEMPTS = 3
 
 
@@ -66,7 +66,7 @@ def get_job(s: Session, company: CompanyInfo, job_id: str) -> Job:
 def download_available(j: Job) -> bool:
     if j.output_path is None:
         return False
-    if j.type == "EXPORT":
+    if j.type in ("EXPORT", "APURACAO"):
         return j.status == "SUCCEEDED"
     return j.type == "BUNDLE" and j.status in ("SUCCEEDED", "PARTIAL")
 

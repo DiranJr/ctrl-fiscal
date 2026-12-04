@@ -698,11 +698,18 @@ def get_job(job_id: str, errors_page: int = Query(1, ge=1), errors_page_size: in
                                   "description": "Arquivo do job (XLSX, ZIP ou PDF)"}})
 def download(job_id: str, request: Request, cc: CompanyCtx = Depends(company_ctx("view")),
              s: Session = Depends(db_session)) -> FileResponse:
-    return _job_file(jobs_d.get_job(s, cc.company, job_id), request)
+    j = jobs_d.get_job(s, cc.company, job_id)
+    _exigir_export_apuracao(j, cc.permissions)
+    return _job_file(j, request)
+
+
+def _exigir_export_apuracao(j: Job, permissions: list[str]) -> None:
+    if j.type == "APURACAO" and "apuracao_export" not in permissions:
+        raise ProblemError(403, "PERMISSION_DENIED", "Permissão necessária: apuracao_export.")
 
 
 def _job_file(j: Job, request: Request) -> FileResponse:
-    if j.type not in ("EXPORT", "BUNDLE"):
+    if j.type not in ("EXPORT", "BUNDLE", "APURACAO"):
         raise ProblemError(409, "JOB_HAS_NO_DOWNLOAD", "Este job não gera arquivo.")
     now = ctx(request).clock.now()
     if j.output_expires_at is not None and j.output_expires_at <= now or (j.result or {}).get("expired"):
@@ -721,7 +728,7 @@ def _job_file(j: Job, request: Request) -> FileResponse:
     if stale:
         raise ProblemError(409, "EXPORT_STALE", f"A situação de {stale} nota(s) mudou depois da geração (ex.: "
                            "cancelamento/substituição). Gere a exportação novamente.")
-    if j.type == "BUNDLE":
+    if j.type in ("BUNDLE", "APURACAO"):
         ext = os.path.splitext(real)[1].lower()
         mime = {".pdf": "application/pdf", ".xlsx": XLSX_MIME}.get(ext, "application/zip")
         return FileResponse(real, media_type=mime, filename=j.output_name or f"nfse{ext or '.zip'}")
@@ -733,6 +740,7 @@ def _job_file(j: Job, request: Request) -> FileResponse:
 def download_ticket(job_id: str, request: Request, cc: CompanyCtx = Depends(company_ctx("view")),
                     s: Session = Depends(db_session)) -> dict:
     j = jobs_d.get_job(s, cc.company, job_id)
+    _exigir_export_apuracao(j, cc.permissions)
     _job_file(j, request)  # mesmas verificações (pronto, não expirado, arquivo presente)
     ticket, exp = bundles_d.issue_ticket(s, j, cc.user_id, cc.session_id or "", ctx(request).clock.now())
     s.commit()
@@ -757,7 +765,8 @@ def download_file(company_id: str, job_id: str, request: Request, ticket: str = 
         if exc.status in (401, 403):
             raise ProblemError(403, "DOWNLOAD_TICKET_INVALID", "Sessão encerrada ou acesso revogado.")
         raise ProblemError(503, "AUTHZ_UNAVAILABLE", "Serviço de autorização indisponível.")
-    if authz.company.id != company_id or "view" not in authz.permissions:
+    exigida = "apuracao_export" if s.scalar(select(Job.type).where(Job.id == job_id)) == "APURACAO" else "view"
+    if authz.company.id != company_id or exigida not in authz.permissions:
         s.commit()
         raise ProblemError(403, "DOWNLOAD_TICKET_INVALID", "Sessão encerrada ou acesso revogado.")
     j = s.scalar(select(Job).where(Job.id == job_id, Job.company_id == company_id))

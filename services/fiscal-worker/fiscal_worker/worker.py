@@ -22,8 +22,10 @@ from ctrl_common.clock import Clock, SystemClock
 from ctrl_common.config import env
 from ctrl_common.db import make_engine, make_sessionmaker
 from ctrl_common.logs import configure_logging
-from ctrl_fiscal.clients import CoreClient, NfseClient, UpstreamError
+from ctrl_fiscal.clients import ApuracaoClient, CoreClient, NfseClient, UpstreamError
 from ctrl_fiscal.domain import bundles, cancelamento_worker, emission, jobs, sync
+from ctrl_fiscal.domain.apuracao import consultas as apuracao_consultas
+from ctrl_fiscal.domain.apuracao import exportacao as apuracao_exportacao
 from ctrl_fiscal.settings import FiscalSettings
 
 log = logging.getLogger("ctrl.worker")
@@ -32,7 +34,7 @@ log = logging.getLogger("ctrl.worker")
 class Worker:
     def __init__(
         self, settings: FiscalSettings, sessions: sessionmaker, nfse: NfseClient, core: CoreClient | None,
-        clock: Clock | None = None, worker_id: str | None = None,
+        clock: Clock | None = None, worker_id: str | None = None, apuracao: ApuracaoClient | None = None,
     ) -> None:
         self.settings = settings
         self.sessions = sessions
@@ -44,6 +46,9 @@ class Worker:
         self._companies: dict = {}
         self._last_purge: datetime | None = None
         self.after_external = None  # gancho de teste para simular queda
+        self.apuracao = apuracao  # None = conector da apuração não configurado (consultas viram NAO_ENVIADA)
+        self.apos_download_apuracao = None  # gancho de teste: lease perdido entre o download e a gravação
+        self._last_apuracao_auto: datetime | None = None
         # Sem core configurado (somente testes unitários antigos) não há como conferir: bloqueia por segurança.
         self.authorize = emission.core_authorizer(core, sessions) if core is not None else (lambda it: None)
         self.authorize_cancel = cancelamento_worker.core_authorizer(core) if core is not None else (lambda it: None)
@@ -83,6 +88,9 @@ class Worker:
             elif kind == "EXPORT":
                 jobs.run_export(self.sessions, self.clock, self.id, job_id, token, st.export_dir, st.export_max_rows,
                                 st.export_ttl_hours)
+            elif kind == "APURACAO":
+                apuracao_exportacao.run(self.sessions, self.clock, self.id, job_id, token, st.export_dir,
+                                        st.export_ttl_hours)
             elif kind == "BUNDLE":
                 bundles.run_bundle(self.sessions, self.clock, self.id, job_id, token, st.export_dir,
                                    st.export_ttl_hours, st.lease_seconds, st.bundle_max_bytes)
@@ -163,10 +171,44 @@ class Worker:
             log.error("falha no acompanhamento da análise fiscal tipo=%s", type(exc).__name__)
         return len(leased)
 
+    # -------------------------------------------------- apuração assistida (CBS por consulta; IBS só por arquivo)
+    def run_apuracao(self) -> int:
+        """Um passo de uma consulta CBS (envio, situação ou download). Isolado: falha aqui nunca afeta emissão,
+        cancelamento, jobs ou sincronização ADN."""
+        if self.core is None:
+            return 0
+        now = self.clock.now()
+        ultima = self._last_apuracao_auto
+        if ultima is None or (now - ultima).total_seconds() >= self.settings.companies_refresh_seconds:
+            self._last_apuracao_auto = now
+            try:
+                apuracao_consultas.agendar_automaticas(self.sessions, self.core, self.clock)
+            except Exception as exc:  # noqa: BLE001
+                log.error("falha ao agendar consultas automáticas da apuração tipo=%s", type(exc).__name__)
+        acquired = apuracao_consultas.acquire(self.sessions, self.clock, self.id, self.settings.lease_seconds)
+        if acquired is None:
+            return 0
+        sid, token = acquired
+        try:
+            apuracao_consultas.processar(self.sessions, self.clock, self.id, sid, token, self.apuracao, self.core,
+                                         self.settings.lease_seconds, self.apos_download_apuracao)
+        except Exception as exc:  # o lease expira e o próximo ciclo retoma do passo em que parou
+            if isinstance(exc, SimulatedCrash):
+                raise
+            log.error("falha na consulta da apuração=%s tipo=%s", sid, type(exc).__name__)
+        return 1
+
     def tick(self) -> int:
         self.refresh_companies()
         self.purge_exports()
-        return self.run_emissions() + self.run_cancellations() + self.run_jobs() + self.run_sync()
+        n = self.run_emissions() + self.run_cancellations() + self.run_jobs() + self.run_sync()
+        try:
+            n += self.run_apuracao()
+        except Exception as exc:  # noqa: BLE001 - a apuração nunca derruba o ciclo das filas fiscais
+            if isinstance(exc, SimulatedCrash):
+                raise
+            log.error("falha no ciclo da apuração tipo=%s", type(exc).__name__)
+        return n
 
 
 class SimulatedCrash(Exception):
@@ -180,7 +222,11 @@ def main() -> None:
     nfse = NfseClient(httpx.Client(base_url=settings.nfse_api_url, timeout=httpx.Timeout(60.0)), settings.nfse_api_key)
     core = CoreClient(httpx.Client(base_url=settings.core_api_url, timeout=httpx.Timeout(5.0)),
                       "fiscal-worker", settings.core_api_key)
-    worker = Worker(settings, make_sessionmaker(engine), nfse, core)
+    apuracao = None
+    if settings.apuracao_url and settings.apuracao_key:
+        apuracao = ApuracaoClient(httpx.Client(base_url=settings.apuracao_url, timeout=httpx.Timeout(120.0)),
+                                  settings.apuracao_key)
+    worker = Worker(settings, make_sessionmaker(engine), nfse, core, apuracao=apuracao)
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())

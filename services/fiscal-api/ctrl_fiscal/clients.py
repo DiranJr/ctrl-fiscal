@@ -175,6 +175,22 @@ class CoreClient:
             return r.json()
         raise UpstreamError(_safe_json(r).get("code", "CORE_UNAVAILABLE"), r.status_code, _safe_json(r))
 
+    def apuracao(self, company_id: str) -> dict | None:
+        """Situação ATUAL da apuração do workspace no core (sem credencial). None = empresa inexistente."""
+        r = self._get(f"/internal/v1/companies/{company_id}/apuracao")
+        if r.status_code == 200:
+            return r.json()
+        if r.status_code == 404:
+            return None
+        raise UpstreamError("CORE_UNAVAILABLE", r.status_code)
+
+    def apuracao_alvos(self, company_id: str | None = None) -> list[dict]:
+        """Worker: módulos CBS prontos para consultar, com o envelope da credencial (só abre no conector)."""
+        r = self._get("/internal/v1/apuracao/alvos", {"company_id": company_id} if company_id else None)
+        if r.status_code == 200:
+            return list(r.json().get("alvos") or [])
+        raise UpstreamError("CORE_UNAVAILABLE", r.status_code)
+
     def companies(self) -> list[CompanyInfo]:
         out: list[CompanyInfo] = []
         page = 1
@@ -257,6 +273,66 @@ class NfseClient:
         if r.status_code == 200:
             return r.json()
         raise UpstreamError(_safe_json(r).get("code", "NFSE_ERROR"), r.status_code, _safe_json(r))
+
+
+class ApuracaoErro(Exception):
+    """Resposta do conector da apuração. `enviado`: False = garantidamente nada chegou ao órgão (bloqueio, conector
+    fora do ar antes de enviar); None = INCERTO (pode ter chegado); True = o órgão respondeu (erro dele)."""
+
+    def __init__(self, codigo: str, status: int | None, enviado: bool | None, mensagem: str = "",
+                 detalhes: list | None = None) -> None:
+        super().__init__(codigo)
+        self.codigo, self.status, self.enviado = codigo, status, enviado
+        self.mensagem, self.detalhes = mensagem, detalhes or []
+
+
+class ApuracaoClient:
+    """Worker -> conector da apuração (serviço interno). Credencial, token e URL assinada nunca passam por aqui:
+    só o envelope cifrado (que só o conector abre) e os bytes do arquivo."""
+
+    def __init__(self, http: httpx.Client, key: str, service_name: str = "fiscal-worker") -> None:
+        self._http = http
+        self._headers = service_headers(service_name, key)
+
+    def _post(self, path: str, body: dict, timeout: float = 60.0) -> httpx.Response:
+        try:
+            return self._http.post(path, json=body, headers=self._headers, timeout=timeout)
+        except httpx.ConnectError as exc:  # a conexão nem abriu: nada foi enviado ao órgão
+            raise ApuracaoErro("CONECTOR_INDISPONIVEL", None, False, "Conector da apuração fora do ar.") from exc
+        except httpx.HTTPError as exc:  # pode ter sido enviado (timeout depois do envio)
+            raise ApuracaoErro("CONECTOR_SEM_RESPOSTA", None, None, "Conector não respondeu a tempo.") from exc
+
+    @staticmethod
+    def _erro(r: httpx.Response) -> ApuracaoErro:
+        d = _safe_json(r)
+        code = d.get("code") or f"HTTP_{r.status_code}"
+        enviado: bool | None = True
+        if code in ("CONECTOR_BLOQUEADO", "COFRE_INDISPONIVEL", "CREDENCIAL_INVALIDA", "ORGAO_INVALIDO",
+                    "SERVICE_UNAUTHENTICATED", "SERVICE_FORBIDDEN", "VALIDATION_ERROR"):
+            enviado = False
+        elif code == "RESULTADO_INCERTO":
+            enviado = None
+        return ApuracaoErro(code, r.status_code, enviado, str(d.get("detail") or "")[:300], d.get("errors"))
+
+    def cbs_solicitar(self, dono: dict, envelope: str, api: str) -> dict:
+        r = self._post("/internal/v1/cbs/solicitacoes", {**dono, "envelope": envelope, "api": api})
+        if r.status_code == 200:
+            return r.json()
+        raise self._erro(r)
+
+    def cbs_situacao(self, dono: dict, envelope: str, tiquete: str) -> dict:
+        r = self._post("/internal/v1/cbs/situacao", {**dono, "envelope": envelope, "tiquete": tiquete}, timeout=30.0)
+        if r.status_code == 200:
+            return r.json()
+        raise self._erro(r)
+
+    def cbs_arquivo(self, dono: dict, envelope: str, tiquete: str) -> tuple[bytes, dict]:
+        r = self._post("/internal/v1/cbs/arquivo", {**dono, "envelope": envelope, "tiquete": tiquete}, timeout=120.0)
+        if r.status_code == 200:
+            meta = {"sha256": r.headers.get("x-arquivo-sha256"), "contrato": r.headers.get("x-contrato"),
+                    "simulado": r.headers.get("x-simulado") == "true"}
+            return r.content, meta
+        raise self._erro(r)
 
 
 def _safe_json(r: httpx.Response) -> dict:

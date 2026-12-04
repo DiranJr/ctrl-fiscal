@@ -177,7 +177,7 @@ def create_workspace(body: WorkspaceCreate, request: Request, cu: CurrentUser = 
                       created_at=now, updated_at=now)
         s.add(w)
         s.flush()
-        from .routes_admin import PENDING_HASH, PERMISSIONS, issue_credential  # noqa: PLC0415
+        from .routes_admin import PENDING_HASH, PERMISSOES_PADRAO as PERMISSIONS, issue_credential  # noqa: PLC0415
 
         if body.admin and body.admin.new_user:
             alvo = User(email=body.admin.new_user.email.strip().lower(), name=body.admin.new_user.name.strip(),

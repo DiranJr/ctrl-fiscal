@@ -46,11 +46,20 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 ERRS = problem_responses(401, 403, 404, 409, 422)
 # Permissões separadas por operação (privilégio mínimo). "admin" = administrar usuários/vínculos e perfil fiscal
 # da empresa; NÃO implica as demais (cada operação exige a sua).
-PERMISSIONS = ["view", "import", "sync", "review", "prepare", "schedule", "emit", "cancel", "certificates", "admin"]
+# Permissões concedidas a quem cria um workspace (as da apuração assistida NUNCA entram por padrão).
+PERMISSOES_PADRAO = ["view", "import", "sync", "review", "prepare", "schedule", "emit", "cancel", "certificates", "admin"]
+# Apuração assistida IBS/CBS: separadas e concedidas uma a uma pelo administrador. apuracao_guia é RESERVADA (guias
+# RAD/PCONT fora desta versão): pode ser registrada, mas nenhuma rota a usa.
+PERMISSOES_APURACAO = ["apuracao_config", "apuracao_view", "apuracao_export", "apuracao_guia"]
+PERMISSIONS = PERMISSOES_PADRAO + PERMISSOES_APURACAO
 PERMISSION_LABELS = {
     "view": "Consultar", "import": "Importar XML", "sync": "Sincronizar com o ADN", "review": "Conferir",
     "prepare": "Preparar rascunhos", "schedule": "Agendar lotes", "emit": "Emitir (transmitir NFS-e)",
     "cancel": "Cancelar NFS-e", "certificates": "Gerenciar certificado digital", "admin": "Administrar usuários da empresa",
+    "apuracao_config": "Apuração IBS/CBS: configurar módulos, credencial e consultas",
+    "apuracao_view": "Apuração IBS/CBS: consultar cobertura, débitos, créditos e conciliação",
+    "apuracao_export": "Apuração IBS/CBS: exportar Excel/PDF",
+    "apuracao_guia": "Apuração IBS/CBS: guias RAD/PCONT (reservada; sem uso nesta versão)",
 }
 PENDING_HASH = "!pending"
 TOKEN_TTL = timedelta(hours=24)

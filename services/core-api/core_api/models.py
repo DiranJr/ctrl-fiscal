@@ -236,3 +236,58 @@ class ServiceProfileVersion(Base):
     actor_type: Mapped[str] = mapped_column(String(16))
     actor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class ApuracaoModulo(Base):
+    """Apuração assistida IBS/CBS: módulo de um órgão (CBS/RFB ou IBS/CGIBS) num ambiente DESTE workspace.
+
+    Tudo nasce desligado. A credencial do órgão é guardada só como ENVELOPE cifrado pelo conector (que tem as chaves
+    do cofre); o core nunca vê o segredo e nenhuma rota devolve o envelope ao navegador. `impressao` (hash curto do
+    client_id) só identifica qual credencial está cadastrada."""
+
+    __tablename__ = "apuracao_modulos"
+    __table_args__ = (UniqueConstraint("company_id", "orgao", "ambiente", name="uq_apuracao_modulo"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    company_id: Mapped[str] = mapped_column(String(36), ForeignKey("companies.id", ondelete="RESTRICT"))
+    orgao: Mapped[str] = mapped_column(String(3))  # CBS | IBS
+    ambiente: Mapped[str] = mapped_column(String(16))  # mock | restricted | production
+    habilitado: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Consulta automática pelo worker (dentro da cota); desligada por padrão: só consultas pedidas na tela.
+    consulta_automatica: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Pendência do contrato: ERP ou contador já consomem a API com a mesma credencial/CNPJ? (o cursor é do servidor)
+    # NAO_INFORMADO | NAO_CONSOMEM | CONSOMEM. "CONSOMEM" bloqueia consultas (dividiria o cursor incremental).
+    terceiros_consomem: Mapped[str] = mapped_column(String(14), default="NAO_INFORMADO", server_default="NAO_INFORMADO")
+    credencial_envelope: Mapped[str | None] = mapped_column(Text, nullable=True)
+    credencial_kid: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    credencial_impressao: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    credencial_raiz: Mapped[str | None] = mapped_column(String(8), nullable=True)  # raiz do dono do envelope (AAD)
+    credencial_atualizada_em: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    credencial_atualizada_por: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    updated_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class ApuracaoVinculoRaiz(Base):
+    """Declaração de que ESTE workspace consulta a apuração oficial da raiz do CNPJ (8 primeiros caracteres) num
+    ambiente. Não concede acesso fiscal a filiais. Só vale depois de validada por um SUPER_ADMIN.
+
+    `chave_ativa` = "<raiz>|<ambiente>" enquanto PENDENTE ou ATIVO (NULL depois): o índice único garante no banco
+    que só um workspace tem pedido ou vínculo vigente por raiz e ambiente (conflito = recusa, sem troca automática)."""
+
+    __tablename__ = "apuracao_vinculos_raiz"
+    __table_args__ = (Index("ix_apuracao_vinculo_company", "company_id", "ambiente"),
+                      Index("ix_apuracao_vinculo_status", "status", "solicitado_em"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    company_id: Mapped[str] = mapped_column(String(36), ForeignKey("companies.id", ondelete="RESTRICT"))
+    cnpj: Mapped[str] = mapped_column(String(14))
+    cnpj_raiz: Mapped[str] = mapped_column(String(8))
+    ambiente: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(10))  # PENDENTE | ATIVO | RECUSADO | REVOGADO | CANCELADO
+    chave_ativa: Mapped[str | None] = mapped_column(String(30), nullable=True, unique=True)
+    solicitado_por: Mapped[str] = mapped_column(String(36))
+    solicitado_em: Mapped[datetime] = mapped_column(UTCDateTime())
+    decidido_por: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    decidido_em: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    motivo: Mapped[str | None] = mapped_column(String(300), nullable=True)

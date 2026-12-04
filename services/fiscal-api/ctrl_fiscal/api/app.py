@@ -166,13 +166,18 @@ def create_app(settings: FiscalSettings, clock: Clock | None = None, core_http: 
         return problem_response(request, exc.status, exc.code, exc.detail, exc.errors)
 
     app.add_middleware(
-        BodySizeLimitMiddleware, default_limit=256 * 1024, overrides={"/documents/import": settings.upload_max_bytes + 64 * 1024}
+        BodySizeLimitMiddleware, default_limit=256 * 1024,
+        overrides={"/documents/import": settings.upload_max_bytes + 64 * 1024,
+                   "/apuracao/ibs/arquivos": settings.upload_max_bytes + 64 * 1024}
     )
     app.add_middleware(TraceMiddleware)
 
     from .routes import router
 
     app.include_router(router, prefix=API_PREFIX)
+    from .routes_apuracao import router as apuracao_router
+
+    app.include_router(apuracao_router, prefix=API_PREFIX)
 
     @app.get("/health", include_in_schema=False)
     def health() -> dict:

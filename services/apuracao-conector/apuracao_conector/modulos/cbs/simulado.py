@@ -31,7 +31,7 @@ def _dt(s: str) -> datetime:
 
 
 class GovernoCbsSimulado:
-    def __init__(self, clock, tea_segundos: int = 60, consumidor: str = "00000000000191") -> None:  # noqa: ANN001
+    def __init__(self, clock, tea_segundos: int = 60, consumidor: str = "90909090000120") -> None:  # noqa: ANN001
         self.clock = clock
         self.tea = tea_segundos
         self.consumidor = consumidor

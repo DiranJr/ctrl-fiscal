@@ -48,14 +48,19 @@ def test_admin_de_empresa_nao_concede_acima_das_proprias(stack, org):
     r = stack.core.post(f"{A}/users/{org['so_a']}/credential-link", headers=h)
     assert r.status_code == 403 and r.json()["code"] == "SUPER_ADMIN_REQUIRED"
     assert stack.core.post(f"{A}/users/{org['so_a']}/credential-link", headers=org["h_root"]).status_code == 200
-    # Todas as 10 permissões num único vínculo (o esquema não pode limitar abaixo do vocabulário).
-    todas = ["view", "import", "sync", "review", "prepare", "schedule", "emit", "cancel", "certificates", "admin"]
+    # As permissões da apuração seguem o mesmo teto: admin sem elas não as concede.
+    for perm in ("apuracao_config", "apuracao_view", "apuracao_export", "apuracao_guia"):
+        r = stack.core.put(f"{A}/users/{org['so_a']}/memberships/{org['a']}", headers=h,
+                           json={"permissions": ["view", perm]})
+        assert r.status_code == 403 and r.json()["code"] == "PERMISSION_ABOVE_OWN", (perm, r.text)
+    # Todas as 14 permissões num único vínculo (o esquema não pode limitar abaixo do vocabulário).
+    todas = ["view", "import", "sync", "review", "prepare", "schedule", "emit", "cancel", "certificates", "admin",
+             "apuracao_config", "apuracao_view", "apuracao_export", "apuracao_guia"]
     r = stack.core.post(f"{A}/users", headers=org["h_root"], json={
         "name": "Pessoa Completa", "email": "completa@ex.com", "memberships": [{"company_id": org["a"], "permissions": todas}]})
     assert r.status_code == 201, r.text
     meta = stack.core.get(f"{A}/meta", headers=org["h_root"]).json()
-    assert [p["id"] for p in meta["permissions"]] == ["view", "import", "sync", "review", "prepare", "schedule", "emit",
-                                                       "cancel", "certificates", "admin"]
+    assert [p["id"] for p in meta["permissions"]] == todas
 
 
 def test_operacoes_exigem_permissao_propria(stack, world):

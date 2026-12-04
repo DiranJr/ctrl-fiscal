@@ -33,6 +33,7 @@ class CoreContext:
     verifier: AccessTokenVerifier
     service_auth: ServiceAuthenticator
     nfse_http: httpx.Client | None
+    apuracao_http: httpx.Client | None = None
 
 
 def ctx(request: Request) -> CoreContext:
@@ -122,11 +123,14 @@ def audit(
     )
 
 
-def create_app(settings: CoreSettings, clock: Clock | None = None, nfse_http: httpx.Client | None = None) -> FastAPI:
+def create_app(settings: CoreSettings, clock: Clock | None = None, nfse_http: httpx.Client | None = None,
+               apuracao_http: httpx.Client | None = None) -> FastAPI:
     settings.validate()
     engine = make_engine(settings.database_url)
     if nfse_http is None and settings.nfse_api_url and settings.nfse_api_key:
         nfse_http = httpx.Client(base_url=settings.nfse_api_url, timeout=httpx.Timeout(5.0))
+    if apuracao_http is None and settings.apuracao_url and settings.apuracao_key:
+        apuracao_http = httpx.Client(base_url=settings.apuracao_url, timeout=httpx.Timeout(10.0))
     clock = clock or SystemClock()
     context = CoreContext(
         settings=settings,
@@ -136,6 +140,7 @@ def create_app(settings: CoreSettings, clock: Clock | None = None, nfse_http: ht
         verifier=AccessTokenVerifier(settings.jwt_public_key_pem, clock=clock),
         service_auth=ServiceAuthenticator(settings.internal_clients),
         nfse_http=nfse_http,
+        apuracao_http=apuracao_http,
     )
     docs = settings.enable_docs
     app = FastAPI(
@@ -168,6 +173,11 @@ def create_app(settings: CoreSettings, clock: Clock | None = None, nfse_http: ht
     from .routes_ambiente import router as ambiente_router
 
     app.include_router(ambiente_router, prefix=API_PREFIX)
+    from .routes_apuracao import admin as apuracao_admin, internal as apuracao_internal, router as apuracao_router
+
+    app.include_router(apuracao_router, prefix=API_PREFIX)
+    app.include_router(apuracao_admin, prefix=API_PREFIX)
+    app.include_router(apuracao_internal)
     from .routes_perfis import internal as perfis_internal, router as perfis_router
 
     app.include_router(perfis_router, prefix=API_PREFIX)

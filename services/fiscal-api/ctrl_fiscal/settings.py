@@ -45,6 +45,9 @@ class FiscalSettings:
     sync_max_pages_per_cycle: int = 20
     sync_error_backoff_seconds: int = 900
     companies_refresh_seconds: int = 600
+    # Conector da apuração assistida (só o worker o chama; serviço opcional, desligado por padrão).
+    apuracao_url: str | None = None
+    apuracao_key: str | None = None
 
     def validate(self) -> None:
         if self.rtc_enabled:
@@ -97,6 +100,8 @@ class FiscalSettings:
             sync_max_pages_per_cycle=env_int("SYNC_MAX_PAGES_PER_CYCLE", 20),
             production_cancellation_enabled=env_bool("NFSE_PRODUCTION_CANCELLATION_ENABLED", False),
             production_emission_enabled=env_bool("NFSE_PRODUCTION_EMISSION_ENABLED", False),
+            apuracao_url=env("APURACAO_CONECTOR_URL") if is_worker else None,
+            apuracao_key=secret("INTERNAL_KEY_FISCAL_WORKER_TO_APURACAO", required=False) if is_worker else None,
         )
         s.validate()
         return s

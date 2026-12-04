@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 
 from ctrl_common.config import ConfigError, database_url, env, env_bool, env_int, env_list, secret
 
-PERMISSIONS = ("view", "import", "sync", "review", "prepare", "schedule", "emit", "cancel", "certificates", "admin")
+PERMISSIONS = ("view", "import", "sync", "review", "prepare", "schedule", "emit", "cancel", "certificates", "admin",
+               "apuracao_config", "apuracao_view", "apuracao_export", "apuracao_guia")
 ENVIRONMENTS = ("mock", "restricted", "production")
 
 
@@ -29,6 +30,9 @@ class CoreSettings:
     internal_clients: dict[str, tuple[str, set[str]]] = field(default_factory=dict)
     nfse_api_url: str | None = None
     nfse_api_key: str | None = None
+    # Conector da apuração assistida (serviço opcional; sem ele a configuração mostra "conector não configurado").
+    apuracao_url: str | None = None
+    apuracao_key: str | None = None
     enable_docs: bool = False
     # Proxies cujo X-Real-IP é aceito (nomes DNS da rede interna, ex.: "gateway"); resolvidos a cada minuto.
     trusted_proxy_hosts: list[str] = field(default_factory=list)
@@ -80,10 +84,12 @@ class CoreSettings:
         k = secret("INTERNAL_KEY_FISCAL_API_TO_CORE", required=False)
         if k:
             clients["fiscal-api"] = (k, {"authz", "customers:read", "companies:read", "service_profiles:read",
-                                         "service_profiles:prepare", "provider:complete", "parametrizacao:read"})
+                                         "service_profiles:prepare", "provider:complete", "parametrizacao:read",
+                                         "apuracao:read"})
         k = secret("INTERNAL_KEY_FISCAL_WORKER_TO_CORE", required=False)
         if k:
-            clients["fiscal-worker"] = (k, {"companies:read", "customers:read", "authz:job", "service_profiles:read"})
+            clients["fiscal-worker"] = (k, {"companies:read", "customers:read", "authz:job", "service_profiles:read",
+                                            "apuracao:read", "apuracao:credencial"})
         s = CoreSettings(
             database_url=database_url("CORE"),
             jwt_private_key_pem=secret("JWT_PRIVATE_KEY"),
@@ -104,6 +110,8 @@ class CoreSettings:
             internal_clients=clients,
             nfse_api_url=env("NFSE_API_URL"),
             nfse_api_key=secret("INTERNAL_KEY_CORE_TO_NFSE", required=False),
+            apuracao_url=env("APURACAO_CONECTOR_URL"),
+            apuracao_key=secret("INTERNAL_KEY_CORE_TO_APURACAO", required=False),
             enable_docs=env_bool("ENABLE_API_DOCS", False),
             trusted_proxy_hosts=env_list("TRUSTED_PROXY_HOSTS"),
         )

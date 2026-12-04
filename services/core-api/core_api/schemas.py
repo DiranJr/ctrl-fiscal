@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from ctrl_common.fiscal_types import is_valid_cnpj, is_valid_cpf, only_alnum
 
-Permission = Literal["view", "import", "sync", "review", "prepare", "schedule", "emit", "cancel", "certificates", "admin"]
+Permission = Literal["view", "import", "sync", "review", "prepare", "schedule", "emit", "cancel", "certificates", "admin",
+                     "apuracao_config", "apuracao_view", "apuracao_export", "apuracao_guia"]
 Environment = Literal["mock", "restricted", "production"]
 
 
@@ -65,7 +66,7 @@ AdminPermission = Permission
 
 
 class AdminMembershipIn(Strict):
-    permissions: list[AdminPermission] = Field(min_length=1, max_length=10)  # uma entrada por permissão existente (10)
+    permissions: list[AdminPermission] = Field(min_length=1, max_length=14)  # uma entrada por permissão existente (14)
 
 
 class AdminMembershipCreate(AdminMembershipIn):
