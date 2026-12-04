@@ -322,6 +322,11 @@ export class HttpCoreApiClient implements ICoreApiClient {
     return (await response.json()) as T;
   }
 
+  /** Chamada autenticada genérica (renovação de sessão e CSRF iguais às demais). Usada por módulos à parte. */
+  async call<T>(path: string, options: RequestInit = {}): Promise<T> {
+    return this.request<T>(path, options);
+  }
+
   // D6: TokenResponse -> buscar /auth/me para obter empresas do usuário
   async login(req: LoginRequest): Promise<LoginResponse> {
     const res = await this.request<TokenResponse>('/auth/login', {
@@ -1005,22 +1010,13 @@ export class HttpFiscalApiClient implements IFiscalApiClient {
     return this.request<DownloadTicket>(companyId, `/jobs/${jobId}/download-ticket`, { method: 'POST' });
   }
 
+  /** Chamada autenticada genérica no escopo da empresa. Usada por módulos à parte (ex.: apuração assistida). */
+  async call<T>(companyId: string, path: string, options: RequestInit = {}): Promise<T> {
+    return this.request<T>(companyId, path, options);
+  }
+
   async saveJobFileToDisk(companyId: string, jobId: string): Promise<void> {
-    const t = await this.createDownloadTicket(companyId, jobId);
-    // O navegador grava a resposta (Content-Disposition: attachment) direto no disco, sem carregar o arquivo na
-    // memória da página. O ticket vai no CORPO do POST (nunca na URL), vale 60 s e uma única vez.
-    const form = document.createElement('form');
-    form.method = 'POST';
-    form.action = t.action;
-    form.style.display = 'none';
-    const input = document.createElement('input');
-    input.type = 'hidden';
-    input.name = t.field;
-    input.value = t.ticket;
-    form.appendChild(input);
-    document.body.appendChild(form);
-    form.submit();
-    form.remove();
+    submeterTicket(await this.createDownloadTicket(companyId, jobId));
   }
 
   async previewRetentions(companyId: string, req: RetentionPreviewRequest): Promise<{ retention_summary: RetentionSummary; issues: ValidationIssue[] }> {
@@ -1356,4 +1352,22 @@ export class HttpFiscalApiClient implements IFiscalApiClient {
     const res = await this.requestRaw(companyId, `/jobs/${jobId}/download`);
     return res.blob();
   }
+}
+
+/** Baixa pelo navegador com um ticket de uso único: POST de formulário (o ticket vai no corpo, nunca na URL). */
+export function submeterTicket(t: DownloadTicket): void {
+  // O navegador grava a resposta (Content-Disposition: attachment) direto no disco, sem carregar o arquivo na
+  // memória da página. O ticket vai no CORPO do POST (nunca na URL), vale 60 s e uma única vez.
+  const form = document.createElement('form');
+  form.method = 'POST';
+  form.action = t.action;
+  form.style.display = 'none';
+  const input = document.createElement('input');
+  input.type = 'hidden';
+  input.name = t.field;
+  input.value = t.ticket;
+  form.appendChild(input);
+  document.body.appendChild(form);
+  form.submit();
+  form.remove();
 }

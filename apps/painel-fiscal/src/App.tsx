@@ -17,13 +17,15 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage.js').then((m) => ({
 const AdminUsersPage = lazy(() => import('./pages/AdminUsersPage.js').then((m) => ({ default: m.AdminUsersPage })));
 const AdminWorkspacesPage = lazy(() => import('./pages/AdminWorkspacesPage.js').then((m) => ({ default: m.AdminWorkspacesPage })));
 
+const ApuracaoPage = lazy(() => import('./pages/ApuracaoPage.js').then((m) => ({ default: m.ApuracaoPage })));
+const AdminApuracaoPage = lazy(() => import('./pages/AdminApuracaoPage.js').then((m) => ({ default: m.AdminApuracaoPage })));
 const RtcPage = lazy(() => import('./pages/RtcPage.js').then((m) => ({ default: m.RtcPage })));
 
 const ROUTES = ['calculadora-rtc', 'dashboard', 'nova-nfse', 'rascunhos', 'agendamentos', 'emitidas', 'recebidas', 'importar-exportar',
-  'sincronizacao', 'clientes', 'configuracoes', 'admin-usuarios', 'admin-workspaces'];
+  'sincronizacao', 'clientes', 'configuracoes', 'apuracao', 'admin-usuarios', 'admin-workspaces', 'admin-apuracao'];
 
 /** Telas que não dependem de empresa ativa (ex.: SUPER_ADMIN sem vínculo com empresas). */
-const COMPANYLESS_ROUTES = ['admin-usuarios', 'admin-workspaces'];
+const COMPANYLESS_ROUTES = ['admin-usuarios', 'admin-workspaces', 'admin-apuracao'];
 
 function getInitialRoute(): string {
   if (typeof window !== 'undefined') {
@@ -94,9 +96,11 @@ const PainelFiscalContent: React.FC = () => {
       case 'sincronizacao': return <SyncPage />;
       case 'clientes': return <CustomersPage />;
       case 'calculadora-rtc': return <RtcPage />;
+      case 'apuracao': return <ApuracaoPage />;
       case 'configuracoes': return <SettingsPage />;
       case 'admin-usuarios': return <AdminUsersPage />;
       case 'admin-workspaces': return <AdminWorkspacesPage />;
+      case 'admin-apuracao': return <AdminApuracaoPage />;
       default: return <DashboardPage onNavigate={handleRouteChange} />;
     }
   })();

@@ -3,9 +3,11 @@ export * from './client.js';
 export * from './mock.js';
 export * from './formatters.js';
 export * from './retentions.js';
+export * from './apuracao.js';
 
 import { ICoreApiClient, IFiscalApiClient, HttpCoreApiClient, HttpFiscalApiClient, AuthMemoryStore } from './client.js';
 import { MockCoreApiClient, MockFiscalApiClient } from './mock.js';
+import { ApuracaoApi } from './apuracao.js';
 
 export interface ApiClientConfig {
   useMock?: boolean;
@@ -16,6 +18,8 @@ export interface ApiClientConfig {
 export interface ApiClients {
   core: ICoreApiClient;
   fiscal: IFiscalApiClient;
+  /** Apuração assistida IBS/CBS: só com os clientes HTTP reais (o modo demonstração não a simula). */
+  apuracao: ApuracaoApi | null;
   isMock: boolean;
 }
 
@@ -33,6 +37,7 @@ export function getApiClients(config: ApiClientConfig = {}): ApiClients {
     activeClients = {
       core: new MockCoreApiClient(),
       fiscal: new MockFiscalApiClient(),
+      apuracao: null,
       isMock: true,
     };
   } else {
@@ -45,6 +50,10 @@ export function getApiClients(config: ApiClientConfig = {}): ApiClients {
     activeClients = {
       core,
       fiscal,
+      apuracao: new ApuracaoApi(
+        (path, options) => core.call(path, options),
+        (companyId, path, options) => fiscal.call(companyId, path, options),
+      ),
       isMock: false,
     };
   }

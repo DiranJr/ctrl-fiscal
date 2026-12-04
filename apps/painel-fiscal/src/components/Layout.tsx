@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useFiscal, logSafe } from '../context/FiscalContext.js';
 import { MockBanner, Badge, Drawer, Icon } from '@ctrl-fiscal/ui';
 import { getEnvironmentBadgeConfig, nomeExibicao } from '@ctrl-fiscal/api-client';
+import { podeVerApuracao } from './apuracao/regras.js';
 
 export interface LayoutProps {
   currentRoute: string;
@@ -20,18 +21,24 @@ const MENU = [
   { id: 'sincronizacao', label: 'Sincronização ADN', icon: 'sync' },
   { id: 'clientes', label: 'Clientes', icon: 'users' },
   { id: 'calculadora-rtc', label: 'Calculadora IBS/CBS', icon: 'file' },
+  { id: 'apuracao', label: 'Apuração IBS/CBS', icon: 'eye' },
   { id: 'configuracoes', label: 'Configurações', icon: 'settings' },
 ];
+
+/** "Apuração IBS/CBS" só aparece com alguma permissão da apuração no workspace ativo (o backend confere de novo). */
+const menuDo = (perms: string[] | null | undefined) => MENU.filter((i) => i.id !== 'apuracao' || podeVerApuracao(perms));
 
 /** Seção "Administração" (ocultar é cosmético; o backend valida cada operação):
  * Usuários — SUPER_ADMIN ou admin de alguma empresa; Workspaces — esses e quem tem a permissão create_workspace. */
 const ADMIN_MENU = [
   { id: 'admin-usuarios', label: 'Usuários', icon: 'users' },
   { id: 'admin-workspaces', label: 'Workspaces', icon: 'file' },
+  { id: 'admin-apuracao', label: 'Vínculos da apuração', icon: 'eye' },
 ];
 type AdminUserLike = { is_super_admin?: boolean; admin_company_ids?: string[]; can_create_workspace?: boolean } | null;
 const adminItems = (u: AdminUserLike) => ADMIN_MENU.filter((i) => {
   const adm = !!u && (!!u.is_super_admin || (u.admin_company_ids?.length ?? 0) > 0);
+  if (i.id === 'admin-apuracao') return !!u?.is_super_admin;
   return i.id === 'admin-usuarios' ? adm : adm || !!u?.can_create_workspace;
 });
 
@@ -101,13 +108,13 @@ function readCollapsed(): boolean {
 
 type MenuItem = { id: string; label: string; icon: string };
 
-const NavList: React.FC<{ current: string; collapsed: boolean; onGo: (id: string) => void; showAdmin?: boolean; hasCompany?: boolean; adminMenu?: MenuItem[] }> = ({
-  current, collapsed, onGo, showAdmin = false, hasCompany = true, adminMenu = [],
+const NavList: React.FC<{ current: string; collapsed: boolean; onGo: (id: string) => void; showAdmin?: boolean; hasCompany?: boolean; adminMenu?: MenuItem[]; menu?: MenuItem[] }> = ({
+  current, collapsed, onGo, showAdmin = false, hasCompany = true, adminMenu = [], menu = MENU,
 }) => {
   const adminHeadingId = React.useId(); // a lista aparece na lateral e no menu móvel: ids distintos
   return (
   <>
-    {hasCompany && <NavItems items={MENU} current={current} collapsed={collapsed} onGo={onGo} />}
+    {hasCompany && <NavItems items={menu} current={current} collapsed={collapsed} onGo={onGo} />}
     {showAdmin && (
       <div style={{ marginTop: hasCompany ? '0.75rem' : 0 }}>
         <div id={adminHeadingId} className={collapsed ? 'ui-sr-only' : undefined}
@@ -159,6 +166,7 @@ export const Layout: React.FC<LayoutProps> = ({ currentRoute, onRouteChange, chi
   );
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const adminMenu = adminItems(user as AdminUserLike);
+  const menu = menuDo(currentCompany?.permissions);
   const showAdmin = adminMenu.length > 0;
   const hasCompany = companies.length > 0;
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -242,7 +250,7 @@ export const Layout: React.FC<LayoutProps> = ({ currentRoute, onRouteChange, chi
 
       <div className="pf-body">
         <nav aria-label="Navegação principal" className="pf-sidebar ui-only-desktop" data-collapsed={collapsed ? 'true' : undefined}>
-          <NavList current={currentRoute} collapsed={collapsed} onGo={go} showAdmin={showAdmin} hasCompany={hasCompany} adminMenu={adminMenu} />
+          <NavList current={currentRoute} collapsed={collapsed} onGo={go} showAdmin={showAdmin} hasCompany={hasCompany} adminMenu={adminMenu} menu={menu} />
           {!collapsed && hasCompany && (
             <div className="pf-sidebar-note">
               <div style={{ fontWeight: 600, color: 'var(--color-text-muted)' }}>Fuso horário da empresa</div>
@@ -253,7 +261,7 @@ export const Layout: React.FC<LayoutProps> = ({ currentRoute, onRouteChange, chi
 
         <Drawer isOpen={mobileOpen} onClose={() => setMobileOpen(false)} title="Menu" side="left" width="290px">
           <nav aria-label="Navegação principal">
-            <NavList current={currentRoute} collapsed={false} onGo={go} showAdmin={showAdmin} hasCompany={hasCompany} adminMenu={adminMenu} />
+            <NavList current={currentRoute} collapsed={false} onGo={go} showAdmin={showAdmin} hasCompany={hasCompany} adminMenu={adminMenu} menu={menu} />
           </nav>
         </Drawer>
 
