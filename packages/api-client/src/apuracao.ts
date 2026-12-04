@@ -94,7 +94,8 @@ export interface ConfigApuracao {
   modulos: ModuloApuracao[];
   vinculos: Record<AmbienteApuracao, VinculoRaiz | null>;
   historico_vinculos: VinculoRaiz[];
-  conector: { configurado?: boolean; disponivel?: boolean } | null;
+  /** Estado do conector desta instalação; cofre_disponivel = o cofre tem chave (nunca a chave nem o identificador). */
+  conector: { configurado?: boolean; disponivel?: boolean; cofre_disponivel?: boolean } | null;
   funcoes_desabilitadas: FuncaoDesabilitada[];
   portal_credencial?: PortalCredencial;
   aviso: string;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cargaParcial, formatarValorApuracao, motivoBloqueio } from '@ctrl-fiscal/api-client';
 import {
-  abasVisiveis, confirmacaoRaizOk, etapasConexao, motivoNaoConsultar, paValido, podeAdministrarCredencial, podePedirVinculo,
+  abasVisiveis, confirmacaoRaizOk, etapasConexao, motivoAcaoBloqueada, motivoNaoConsultar, paValido, podeAdministrarCredencial, podePedirVinculo,
   podeVerApuracao, tomConciliacao,
 } from '../src/components/apuracao/regras.ts';
 
@@ -137,4 +137,36 @@ test('sem credencial, estados 3 a 5 não herdam resultado antigo', () => {
     sincronizacao: { situacao: 'CONCLUIDA', em: 'x', api: 'debitos' },
   });
   assert.equal(estados(e), 'OK,PENDENTE,PENDENTE,PENDENTE,PENDENTE');
+});
+
+const bl = (code: string, escopo: string, message = `motivo ${code}`) => ({ code, escopo, message });
+
+test('motivo por ação: cadastrar só depende do conector e do cofre; testar também do contrato', () => {
+  const producao = { bloqueios: [bl('CREDENCIAL_AUSENTE', 'workspace'), bl('CONTRATO_NAO_CONFIRMADO', 'orgao', 'Formato do /token não publicado.')] };
+  assert.equal(motivoAcaoBloqueada(producao, 'cadastrar'), null); // salvar só cifra: liberado
+  assert.equal(motivoAcaoBloqueada(producao, 'testar'), 'Formato do /token não publicado.');
+  const semCofre = { bloqueios: [bl('COFRE_INDISPONIVEL', 'instalacao', 'Cofre sem chave.')] };
+  assert.equal(motivoAcaoBloqueada(semCofre, 'cadastrar'), 'Cofre sem chave.');
+  assert.equal(motivoAcaoBloqueada({ bloqueios: [bl('CONECTOR_NAO_CONFIGURADO', 'instalacao', 'Sem conector.')] }, 'cadastrar'), 'Sem conector.');
+  // bloqueios do workspace (módulo, vínculo, terceiros) não impedem cadastrar nem testar
+  assert.equal(motivoAcaoBloqueada({ bloqueios: [bl('MODULO_DESABILITADO', 'workspace'), bl('VINCULO_RAIZ_AUSENTE', 'workspace')] }, 'testar'), null);
+  // mensagens repetidas (vários motivos do mesmo contrato) aparecem uma vez
+  assert.equal(motivoAcaoBloqueada({ bloqueios: [bl('A', 'orgao', 'x.'), bl('B', 'orgao', 'x.')] }, 'testar'), 'x.');
+  assert.equal(motivoAcaoBloqueada(null, 'testar'), null);
+});
+
+test('autenticação e consulta bloqueadas mostram o motivo; o cadastro continua "Sim"', () => {
+  const e = etapasConexao({ habilitado: true, credencial: cred(),
+    bloqueios: [bl('CONTRATO_NAO_CONFIRMADO', 'orgao', 'Formato do /token não publicado.')] }, semConsulta);
+  assert.equal(estados(e), 'OK,OK,BLOQUEADA,BLOQUEADA,PENDENTE');
+  assert.match(e[2].texto, /Teste indisponível nesta instalação: Formato do \/token não publicado\./);
+  assert.match(e[3].texto, /Consulta indisponível nesta instalação/);
+  // sem credencial nada fica "bloqueado": continua pendente (depende da credencial)
+  const vazio = etapasConexao({ habilitado: true, credencial: { presente: false, impressao: null, kid: null, atualizada_em: null },
+    bloqueios: [bl('CONTRATO_NAO_CONFIRMADO', 'orgao')] }, null);
+  assert.equal(estados(vazio), 'OK,PENDENTE,PENDENTE,PENDENTE,PENDENTE');
+  // resultado já obtido do órgão prevalece sobre o bloqueio atual
+  const validada = etapasConexao({ habilitado: true, credencial: cred({ validacao: { resultado: 'VALIDADA', em: 'x', codigo: null, mensagem: null } }),
+    bloqueios: [bl('CONECTOR_INDISPONIVEL', 'instalacao')] }, semConsulta);
+  assert.equal(estados(validada), 'OK,OK,OK,BLOQUEADA,PENDENTE');
 });

@@ -96,13 +96,30 @@ export function podeAdministrarCredencial(perms: readonly string[] | null | unde
   return tem(perms, 'admin') && tem(perms, 'apuracao_config');
 }
 
-export type EstadoEtapa = 'OK' | 'PENDENTE' | 'FALHA' | 'ATENCAO';
+export type EstadoEtapa = 'OK' | 'PENDENTE' | 'FALHA' | 'ATENCAO' | 'BLOQUEADA';
 export type EtapaConexao = 'modulo' | 'credencial' | 'autenticacao' | 'consulta' | 'sincronizacao';
 export interface Etapa { etapa: EtapaConexao; titulo: string; estado: EstadoEtapa; texto: string }
 
+/** Ações da credencial que dependem do conector (editar nome/validade e remover nunca dependem). */
+export type AcaoCredencial = 'cadastrar' | 'testar';
+// Cadastrar só CIFRA e guarda (não chama o órgão): depende apenas do conector e do cofre da instalação. Testar e
+// consultar chamam o órgão: dependem também do contrato liberado (real) ou do governo simulado ligado (Simulação).
+const BLOQUEIA_CADASTRO = ['CONECTOR_NAO_CONFIGURADO', 'CONECTOR_INDISPONIVEL', 'COFRE_INDISPONIVEL'];
+
+/** Por que a ação não pode ser feita AGORA nesta instalação (bloqueios de escopo "instalacao" ou "orgao", que não se
+ *  resolvem no workspace). null = disponível. O cadastro existente é preservado em qualquer caso. */
+export function motivoAcaoBloqueada(modulo: Pick<ModuloApuracao, 'bloqueios'> | null | undefined,
+  acao: AcaoCredencial): string | null {
+  const externos = (modulo?.bloqueios || []).filter((b) => b.escopo === 'instalacao' || b.escopo === 'orgao');
+  const pesam = acao === 'cadastrar' ? externos.filter((b) => BLOQUEIA_CADASTRO.includes(b.code)) : externos;
+  if (!pesam.length) return null;
+  return Array.from(new Set(pesam.map((b) => b.message))).join(' ');
+}
+
 /** Os cinco estados da integração CBS, nunca deduzidos um do outro: credencial preenchida não é autenticação
- *  validada; autenticação validada não é consulta autorizada; consulta autorizada não é sincronização concluída. */
-export function etapasConexao(modulo: Pick<ModuloApuracao, 'habilitado' | 'credencial'> | null | undefined,
+ *  validada; autenticação validada não é consulta autorizada; consulta autorizada não é sincronização concluída.
+ *  "Bloqueada" = a instalação ou o órgão impedem a etapa agora (o motivo vem no texto); o cadastro continua salvo. */
+export function etapasConexao(modulo: (Pick<ModuloApuracao, 'habilitado' | 'credencial'> & Partial<Pick<ModuloApuracao, 'bloqueios'>>) | null | undefined,
   conexao: Pick<ConexaoCbs, 'consulta' | 'sincronizacao'> | null | undefined): Etapa[] {
   const cred = modulo?.credencial;
   const presente = !!cred?.presente;
@@ -110,6 +127,8 @@ export function etapasConexao(modulo: Pick<ModuloApuracao, 'habilitado' | 'crede
   const vencida = cred?.validade?.situacao === 'VENCIDA';
   const cons = presente ? conexao?.consulta : undefined;
   const sinc = presente ? conexao?.sincronizacao : undefined;
+  const bloqueio = presente ? motivoAcaoBloqueada(modulo as Pick<ModuloApuracao, 'bloqueios'>, 'testar') : null;
+  const consultaDecidida = cons?.situacao === 'AUTORIZADA' || cons?.situacao === 'RECUSADA';
   return [
     { etapa: 'modulo', titulo: 'Módulo habilitado',
       estado: modulo?.habilitado ? 'OK' : 'PENDENTE',
@@ -120,16 +139,17 @@ export function etapasConexao(modulo: Pick<ModuloApuracao, 'habilitado' | 'crede
         : vencida ? 'Credencial cadastrada, mas a validade informada já venceu.'
           : 'Credencial cadastrada (cifrada). Preencher os campos não valida a conexão.' },
     { etapa: 'autenticacao', titulo: 'Autenticação validada',
-      estado: !validacao ? 'PENDENTE' : validacao.resultado === 'VALIDADA' ? 'OK' : 'FALHA',
+      estado: !validacao ? (bloqueio ? 'BLOQUEADA' : 'PENDENTE') : validacao.resultado === 'VALIDADA' ? 'OK' : 'FALHA',
       texto: !presente ? 'Depende da credencial.'
-        : !validacao ? 'Ainda não testada com esta credencial. Use "Testar conexão".'
+        : !validacao ? (bloqueio ? `Teste indisponível nesta instalação: ${bloqueio}` : 'Ainda não testada com esta credencial. Use "Testar conexão".')
           : validacao.resultado === 'VALIDADA' ? 'O órgão emitiu token para esta credencial.' : (validacao.mensagem || 'Autenticação recusada pelo órgão.') },
     { etapa: 'consulta', titulo: 'Consulta autorizada',
-      estado: cons?.situacao === 'AUTORIZADA' ? 'OK' : cons?.situacao === 'RECUSADA' ? 'FALHA' : 'PENDENTE',
+      estado: cons?.situacao === 'AUTORIZADA' ? 'OK' : cons?.situacao === 'RECUSADA' ? 'FALHA' : bloqueio ? 'BLOQUEADA' : 'PENDENTE',
       texto: !presente ? 'Depende da credencial.'
         : cons?.situacao === 'AUTORIZADA' ? 'O órgão aceitou uma consulta desta credencial.'
           : cons?.situacao === 'RECUSADA' ? (cons.mensagem || 'O órgão recusou a consulta (sem autorização ou escopo).')
-            : 'Só se confirma quando o órgão aceitar uma consulta real; autenticar não basta.' },
+            : !consultaDecidida && bloqueio ? `Consulta indisponível nesta instalação: ${bloqueio}`
+              : 'Só se confirma quando o órgão aceitar uma consulta real; autenticar não basta.' },
     { etapa: 'sincronizacao', titulo: 'Sincronização concluída',
       estado: sinc?.situacao === 'CONCLUIDA' ? 'OK' : 'PENDENTE',
       texto: !presente ? 'Depende da credencial.'

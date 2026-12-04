@@ -8,7 +8,7 @@ import { ScreenSection } from '../screen/ScreenSection.js';
 import { Notice } from '../screen/Notice.js';
 import { dataHora, LinhaRotulo, mensagemErro, Mono, moduloDe } from './comum.js';
 import {
-  confirmacaoRaizOk, EstadoEtapa, etapasConexao, normalizarRaiz, podeAdministrarCredencial, podeConfigurar,
+  confirmacaoRaizOk, EstadoEtapa, etapasConexao, motivoAcaoBloqueada, normalizarRaiz, podeAdministrarCredencial, podeConfigurar,
 } from './regras.js';
 
 const AMBIENTES: AmbienteApuracao[] = ['mock', 'restricted', 'production'];
@@ -18,7 +18,16 @@ const SELO_ETAPA: Record<EstadoEtapa, { status: string; label: string }> = {
   PENDENTE: { status: 'DRAFT', label: 'Não' },
   FALHA: { status: 'REJECTED', label: 'Falhou' },
   ATENCAO: { status: 'WARNING', label: 'Atenção' },
+  BLOQUEADA: { status: 'WARNING', label: 'Bloqueada' },
 };
+
+/** Estado do conector e do cofre desta instalação (texto, sem nenhum dado da chave). */
+function textoConector(c: ConfigApuracao['conector']): string {
+  if (!c || !c.configurado) return 'Não configurado nesta instalação';
+  if (!c.disponivel) return 'Indisponível agora (o cadastro já salvo continua guardado)';
+  if (!c.cofre_disponivel) return 'Em funcionamento, mas o cofre está sem chave';
+  return 'Em funcionamento · cofre com chave';
+}
 
 const VALIDADE: Record<string, string> = {
   NAO_INFORMADA: 'Não informada (o portal pode não entregar a validade)',
@@ -47,6 +56,7 @@ export const IntegracaoCbsSection: React.FC = () => {
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [teste, setTeste] = useState<TesteCredencial | null>(null);
+  const [falhaTeste, setFalhaTeste] = useState<string | null>(null);
   const [formAberto, setFormAberto] = useState(false);
   const [metaAberto, setMetaAberto] = useState(false);
   const [remover, setRemover] = useState(false);
@@ -66,6 +76,7 @@ export const IntegracaoCbsSection: React.FC = () => {
 
   useEffect(() => {
     setTeste(null);
+    setFalhaTeste(null);
     void carregar();
   }, [carregar]);
 
@@ -75,6 +86,8 @@ export const IntegracaoCbsSection: React.FC = () => {
   const cred = modulo?.credencial;
   const portal = config?.portal_credencial;
   const etapas = etapasConexao(modulo, conexao);
+  const bloqueioCadastro = motivoAcaoBloqueada(modulo, 'cadastrar');
+  const bloqueioTeste = motivoAcaoBloqueada(modulo, 'testar');
 
   const executar = async (fn: () => Promise<unknown>, ok: string) => {
     setOcupado(true);
@@ -95,6 +108,7 @@ export const IntegracaoCbsSection: React.FC = () => {
   const testar = async () => {
     if (!api) return;
     setOcupado(true);
+    setFalhaTeste(null);
     try {
       const r = await api.testarCredencial(companyId, ambiente);
       setTeste(r);
@@ -104,7 +118,11 @@ export const IntegracaoCbsSection: React.FC = () => {
       setConexao(await api.conexaoCbs(companyId, ambiente).catch(() => null));
     } catch (err) {
       setTeste(null);
-      showToast(mensagemErro(err, 'Não foi possível testar a conexão.'), 'error');
+      // O motivo fica na tela, junto da ação (não só no aviso passageiro); a credencial cadastrada não muda.
+      const m = mensagemErro(err, 'Não foi possível testar a conexão.');
+      setFalhaTeste(m);
+      showToast(m, 'error');
+      await carregar();
     } finally {
       setOcupado(false);
     }
@@ -137,6 +155,7 @@ export const IntegracaoCbsSection: React.FC = () => {
 
             <div className="pf-stack" style={{ gap: '0.35rem' }}>
               <LinhaRotulo rotulo="Integração">{portal?.api || 'Reforma Tributária CBS – Apuração Assistida e Devolução de CBS – v2'}</LinhaRotulo>
+              <LinhaRotulo rotulo="Conector da apuração"><span data-conector="estado">{textoConector(config.conector)}</span></LinhaRotulo>
               <LinhaRotulo rotulo="Raiz do CNPJ autorizada"><Mono>{cred?.raiz || config.cnpj_raiz}</Mono>{!cred?.presente && ' (do workspace)'}</LinhaRotulo>
               <LinhaRotulo rotulo="Credencial">
                 {cred?.presente ? <>Credencial cadastrada · impressão <Mono>{cred.impressao}</Mono> · {dataHora(cred.atualizada_em)}</> : 'Nenhuma credencial cadastrada'}
@@ -161,6 +180,11 @@ export const IntegracaoCbsSection: React.FC = () => {
               <Notice variant={teste.resultado === 'VALIDADA' ? 'success' : 'error'}
                 title={teste.resultado === 'VALIDADA' ? 'Autenticação validada' : 'Autenticação recusada'}>{teste.mensagem}</Notice>
             )}
+            {falhaTeste && (
+              <Notice variant="warning" title="Teste de conexão não realizado">
+                <span data-motivo="teste-resposta">{falhaTeste}</span> A credencial cadastrada foi mantida.
+              </Notice>
+            )}
 
             {modulo.bloqueios.length > 0 && (
               <details style={{ fontSize: '0.8125rem' }}>
@@ -180,13 +204,25 @@ export const IntegracaoCbsSection: React.FC = () => {
               )}
               {admin && (
                 <>
-                  <Button size="sm" onClick={() => setFormAberto(true)}>{cred?.presente ? 'Substituir credencial' : 'Cadastrar credencial'}</Button>
-                  {cred?.presente && <Button size="sm" variant="outline" isLoading={ocupado} onClick={testar}>Testar conexão</Button>}
+                  <Button size="sm" disabled={!!bloqueioCadastro} onClick={() => setFormAberto(true)}>{cred?.presente ? 'Substituir credencial' : 'Cadastrar credencial'}</Button>
+                  {cred?.presente && <Button size="sm" variant="outline" isLoading={ocupado} disabled={!!bloqueioTeste} onClick={testar}>Testar conexão</Button>}
                   {cred?.presente && <Button size="sm" variant="ghost" onClick={() => setMetaAberto(true)}>Editar nome e validade</Button>}
                   {cred?.presente && <Button size="sm" variant="danger" onClick={() => setRemover(true)}>Remover credencial</Button>}
                 </>
               )}
             </div>
+            {admin && bloqueioCadastro && (
+              <p className="pf-help" style={{ margin: 0 }} data-motivo="cadastrar">
+                <strong>{cred?.presente ? 'Substituir' : 'Cadastrar'} indisponível nesta instalação:</strong> {bloqueioCadastro}
+                {cred?.presente ? ' A credencial já cadastrada continua guardada.' : ''}
+              </p>
+            )}
+            {admin && cred?.presente && bloqueioTeste && (
+              <p className="pf-help" style={{ margin: 0 }} data-motivo="testar">
+                <strong>Testar conexão indisponível nesta instalação:</strong> {bloqueioTeste} Nada é enviado ao órgão; a credencial
+                cadastrada, o nome e a validade continuam guardados e podem ser editados ou removidos.
+              </p>
+            )}
             {!admin && (
               <p className="pf-help" style={{ margin: 0 }}>
                 Cadastrar, substituir, testar ou remover a credencial exige as permissões "Administrar" e "Configurar apuração" neste workspace.

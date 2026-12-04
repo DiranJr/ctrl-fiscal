@@ -519,8 +519,29 @@ tabela da migração fiscal 0014 prontas, liberação pela RFB não confirmada),
 webhook (rota e segurança não especificadas), guias RAD/PCONT. Só o ambiente **Simulação** responde, com o governo
 simulado, que é recusado com `APP_ENV=production`.
 
-**Implantação:** o pacote de produção leva core, fiscal-api e worker com a apuração; sem o conector, a consulta
-CBS aparece como "conector não configurado" e a importação IBS continua disponível. O conector fica fora do
-pacote. Para desenvolvimento, use a sobreposição `deploy/compose.apuracao.yaml` (segredos
-`apuracao_cofre_chaves.txt`, `internal_core_to_apuracao.txt`, `internal_fiscal_worker_to_apuracao.txt`).
+**Implantação:** o conector `apuracao-conector` faz parte da instalação (serviço do `compose.yaml`, imagem no
+pacote, `deploy/implantar.sh` confere a saúde). Ele fica só na rede interna `backend`, sem saída para a internet,
+sem banco e sem porta; nenhum serviço depende dele para subir, então conector parado, cofre sem chave, credencial
+ausente ou órgão indisponível aparecem na tela como motivo da ação bloqueada e não derrubam nada. Em produção o
+governo simulado é proibido três vezes: valor fixo `false` na sobreposição de produção, recusa do `implantar.sh` se
+o `.env` pedir outro e recusa do próprio conector com `APP_ENV=production`. Segredos novos (criados só se faltarem por
+`deploy/gerar-segredos.sh` na VPS, `scripts/gerar-segredos.ps1` na instalação local): `apuracao_cofre_chaves.txt`,
+`internal_core_to_apuracao.txt`, `internal_fiscal_worker_to_apuracao.txt`. Em desenvolvimento, o governo simulado
+liga com `APURACAO_SIMULADO_ENABLED=true` no `.env` (nunca com `APP_ENV=production`).
 A ativação da NT 009 não depende da apuração.
+
+**Cofre, backup e recuperação:** os envelopes cifrados ficam em `ctrl_core.apuracao_modulos` (entram no backup
+cifrado do banco); as chaves ficam só no arquivo `apuracao_cofre_chaves.txt` (`kid:base64`, a primeira cifra, todas
+decifram), que **não** entra no backup: guarde uma cópia em custódia separada, como a `nfse_vault_key`. Sem a chave,
+as credenciais CBS não abrem (recadastre-as na tela); sem o banco, não há o que abrir. `deploy/apuracao-cofre.sh`:
+`estado` (identificadores, nunca valores), `verificar` (cada credencial abre? sem chamar o órgão), `recarregar`
+(depois de restaurar a cópia da custódia), `nova-chave` (troca sem parada: chave nova na frente, recifragem
+auditada, a validação da conexão é mantida) e `aposentar <kid>` (só se nenhuma credencial usa a chave).
+`deploy/gerar-segredos.sh` recusa criar outra chave se o banco já tem credenciais cifradas e a chave sumiu
+(`--nova-chave-apuracao` só quando não há cópia).
+
+**Quem configura (permissões):** a instalação não concede nada. O SUPER_ADMIN, em **Administração → Usuários**,
+marca no workspace da empresa, só para o administrador autorizado, `admin` + `apuracao_config` (cadastrar,
+substituir, testar e remover a credencial; pedir o vínculo à raiz). Quem só acompanha recebe `apuracao_view`;
+exportar exige `apuracao_export`; `apuracao_guia` fica reservada. Cada alteração de permissão fica na auditoria.
+Depois, o próprio SUPER_ADMIN aprova o vínculo à raiz em **Administração → Vínculos da apuração**.
