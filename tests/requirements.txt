@@ -2,3 +2,4 @@
 -r ../services/requirements.txt
 pytest==9.1.1
 pypdf==6.19.0
+PyYAML==6.0.3  # leitura do compose nos testes da instalação (test_apuracao_instalacao)
