@@ -68,6 +68,9 @@ def test_producao_nunca_liga_o_governo_simulado_e_versiona_o_conector():
     assert prod["environment"]["APP_ENV"] == "production"
     assert "${VERSAO_APURACAO_CONECTOR:-${VERSAO" in prod["image"]
     assert prod["deploy"]["resources"]["limits"]["memory"] == "192m"
+    # Mesmo healthcheck em Python do nfse-api: com menos CPU que ele, passou de 3 s no ensaio (ficou unhealthy).
+    nfse = _yaml("deploy/compose.prod.yaml")["services"]["nfse-api"]
+    assert float(prod["deploy"]["resources"]["limits"]["cpus"]) >= float(nfse["deploy"]["resources"]["limits"]["cpus"])
     impl = _ler("deploy/implantar.sh")
     assert "APURACAO_SIMULADO_ENABLED precisa ser false" in impl
     for s in SEGREDOS_APURACAO:

@@ -30,7 +30,7 @@
 #     não muda isso) e só na rede interna "backend".
 #
 # ORÇAMENTO DE RECURSOS — VPS de 4 vCPU / 16 GB COMPARTILHADA com o host e outros sistemas (ex.: Carreiras).
-# Limites são TETOS (não reservas). Soma dos tetos ≈ 3,2 vCPU e ≈ 4,1 GB: sobra ≥ 0,8 vCPU e ≈ 12 GB garantidos
+# Limites são TETOS (não reservas). Soma dos tetos ≈ 3,3 vCPU e ≈ 4,1 GB: sobra ≥ 0,7 vCPU e ≈ 12 GB garantidos
 # para o host, o Nginx e os demais sistemas mesmo com o CTRL Fiscal no limite.
 #
 #   serviço          CPU    memória   observação
@@ -39,12 +39,12 @@
 #   fiscal-api       0.50    640m     1 processo uvicorn; DANFSe/ZIP; pool 5+5
 #   fiscal-worker    0.50    640m     só no ambiente ativo; lotes/exportações; pool 5+5
 #   nfse-api         0.20    256m     1 processo uvicorn; pool 5+5
-#   apuracao-conector 0.10   192m     1 processo uvicorn; sem banco; só rede interna (real bloqueado em código)
+#   apuracao-conector 0.20   192m    1 processo uvicorn; sem banco; só rede interna (real bloqueado em código)
 #   web (Next.js)    0.20    320m
 #   painel-fiscal    0.10     64m     nginx estático
 #   gateway          0.20    128m     corpos de upload em memória (até 26 MB por requisição)
 #   ----------------------------------
-#   total            3.20   4160m
+#   total            3.30   4160m
 #   *-migrate        0.50    256m     execução única a cada implantação (não somam em regime)
 #
 #   Conexões MySQL: 4 serviços × (5 + 5) = 40 no pior caso + migrações/root ≪ max_connections=120.
@@ -170,7 +170,8 @@ services:
       # Produção NUNCA usa o governo simulado: valor fixo (o .env não o altera) e o código recusa iniciar com ele.
       APURACAO_SIMULADO_ENABLED: "false"
     logging: *prod-logging
-    deploy: {resources: {limits: {cpus: "0.10", memory: 192m}}}
+    # 0.20 como o nfse-api: com 0.10 o healthcheck em Python (mesmo dos demais serviços) passava de 3 s no ensaio.
+    deploy: {resources: {limits: {cpus: "0.20", memory: 192m}}}
 
   # ------------------------------------------------------------------------------------------ frontends
   web:
