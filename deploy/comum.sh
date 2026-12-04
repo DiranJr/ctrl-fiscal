@@ -167,7 +167,9 @@ esperar_saudavel() {
     estado="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$c" 2>/dev/null || true)"
     case "$estado" in
       healthy|running) return 0 ;;
-      unhealthy|exited|dead) erro "$c: estado $estado"; return 1 ;;
+      # "unhealthy" não é definitivo: o Docker segue checando e volta a "healthy" na primeira checagem boa
+      # (partida lenta com pouca CPU). Só desiste no prazo; parado ou morto é definitivo.
+      exited|dead) erro "$c: estado $estado"; return 1 ;;
     esac
     sleep 3
   done

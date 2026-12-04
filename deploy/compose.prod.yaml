@@ -70,6 +70,12 @@ x-prod-labels: &prod-labels
   org.opencontainers.image.revision: ${CTRL_COMMIT:-desconhecido}
   org.opencontainers.image.created: ${CTRL_BUILD_DATE:-desconhecida}
 
+# APIs em Python (core-api, fiscal-api, nfse-api, apuracao-conector): o comando, o intervalo (10 s) e as 5
+# tentativas continuam os do HEALTHCHECK da imagem; só o prazo de cada checagem e a carência de partida crescem.
+# Com 0,20 vCPU, só iniciar o Python da checagem leva 1,4–2,2 s com o serviço em repouso; na partida, com todos
+# subindo juntos, passou de 3 s cinco vezes seguidas e o nfse-api ficou "unhealthy" no ensaio da implantação.
+x-prod-saude-python: &prod-saude-python {timeout: 10s, start_period: 60s}
+
 x-migrate-limits: &migrate-limits
   deploy: {resources: {limits: {cpus: "0.50", memory: 256m}}}
   # Execução única (alembic upgrade): o HEALTHCHECK HTTP herdado da imagem da API não se aplica.
@@ -119,6 +125,7 @@ services:
       ALLOW_INSECURE_DEV_COOKIE: "false"
     logging: *prod-logging
     deploy: {resources: {limits: {cpus: "0.40", memory: 384m}}}
+    healthcheck: *prod-saude-python
 
   fiscal-api:
     image: ctrlfiscal/fiscal-api:${VERSAO_FISCAL_API:-${VERSAO:?defina VERSAO}}
@@ -132,6 +139,7 @@ services:
     #   - /opt/ctrlfiscal/fontes-danfse:/fontes:ro
     logging: *prod-logging
     deploy: {resources: {limits: {cpus: "0.50", memory: 640m}}}
+    healthcheck: *prod-saude-python
 
   fiscal-worker:
     image: ctrlfiscal/fiscal-worker:${VERSAO_FISCAL_WORKER:-${VERSAO:?defina VERSAO}}
@@ -159,6 +167,7 @@ services:
       <<: *prod-env
     logging: *prod-logging
     deploy: {resources: {limits: {cpus: "0.20", memory: 256m}}}
+    healthcheck: *prod-saude-python
 
   apuracao-conector:
     image: ctrlfiscal/apuracao-conector:${VERSAO_APURACAO_CONECTOR:-${VERSAO:?defina VERSAO}}
@@ -172,6 +181,7 @@ services:
     logging: *prod-logging
     # 0.20 como o nfse-api: com 0.10 o healthcheck em Python (mesmo dos demais serviços) passava de 3 s no ensaio.
     deploy: {resources: {limits: {cpus: "0.20", memory: 192m}}}
+    healthcheck: *prod-saude-python
 
   # ------------------------------------------------------------------------------------------ frontends
   web:

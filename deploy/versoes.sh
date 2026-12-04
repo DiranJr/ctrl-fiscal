@@ -216,6 +216,9 @@ restaurar() {
     [[ "$svc" == *-migrate ]] && continue
     ID[$svc]="$id"; FIXA[$svc]="$fixa"; ESTADO[$svc]="$estado"
   done < "$reg"
+  # Ex.: o registro "antes" da PRIMEIRA instalação (nada instalado ainda). Sem isto, o printf abaixo daria uma
+  # linha vazia como serviço e o bash pararia com "bad array subscript".
+  [[ ${#ID[@]} -gt 0 ]] || morrer "o registro $(basename "$reg") não tem serviços ctrlfiscal/* para restaurar (registro de antes da primeira instalação?)"
   if [[ ${#escolhidos[@]} -eq 0 ]]; then
     mapfile -t escolhidos < <(printf '%s\n' "${!ID[@]}" | LC_ALL=C sort)
   fi

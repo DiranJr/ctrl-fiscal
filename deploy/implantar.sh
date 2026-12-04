@@ -175,6 +175,22 @@ fi
 
 # ---------------------------------------------------------------------------------------------- aplicação
 install -d -m 700 "$ESTADO_DIR"
+# Daqui em diante a instalação muda. Toda saída (sucesso, falha de saúde, erro ou interrupção) grava UMA linha no
+# histórico com o registro "antes" DESTA implantação: é por ele que o rollback.sh sem --registro se guia; sem a
+# linha, ele voltaria ao registro de uma implantação mais antiga.
+HISTORICO_GRAVADO=false
+gravar_historico() {
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "${VERSAO_ATUAL:-nenhuma}" "$VERSAO_NOVA" "$1" \
+    "$(basename "$REGISTRO_ANTES")" >> "$ESTADO_DIR/historico-implantacoes.tsv"
+  HISTORICO_GRAVADO=true
+}
+interrompida() {
+  local rc=$?
+  $HISTORICO_GRAVADO && return 0
+  gravar_historico INTERROMPIDA
+  erro "implantação de $VERSAO_NOVA INTERROMPIDA (código $rc). Avalie; rollback por serviço: deploy/rollback.sh --registro $(basename "$REGISTRO_ANTES")"
+}
+trap interrompida EXIT
 # A variável de ambiente tem precedência sobre o .env no Compose: a nova versão só é gravada no .env depois
 # que as migrações passarem (se falharem, os serviços em execução e o .env continuam na versão anterior).
 export VERSAO="$VERSAO_NOVA"
@@ -202,7 +218,14 @@ else
 fi
 
 msg "subindo serviços da versão $VERSAO_NOVA (somente projeto $PROJETO)"
-dc up -d --no-build
+falhou=0
+if ! dc up -d --no-build; then
+  # O Compose desiste quando uma dependência não fica saudável no prazo dele (partida lenta com pouca CPU) e deixa
+  # os dependentes em "Created". Espera a saúde das APIs com o prazo deste script e repete o "up" uma vez.
+  aviso "docker compose up não concluiu; aguardando a saúde das APIs e repetindo uma vez"
+  for s in core-api fiscal-api nfse-api apuracao-conector; do esperar_saudavel "${PROJETO}-${s}-1" 240 || true; done
+  dc up -d --no-build || { erro "docker compose up falhou de novo"; falhou=1; }
+fi
 if ! perfil_ativo; then
   # Em espera: garante o worker parado mesmo que tenha sido iniciado antes (o "up" não para serviços de perfil).
   dc stop fiscal-worker >/dev/null 2>&1 || true
@@ -210,7 +233,6 @@ fi
 
 # ---------------------------------------------------------------------------------------------- saúde
 msg "verificando saúde"
-falhou=0
 servicos=(core-api fiscal-api nfse-api web painel-fiscal gateway apuracao-conector)
 perfil_ativo && servicos+=(fiscal-worker)
 for s in "${servicos[@]}"; do
@@ -245,8 +267,7 @@ else
 fi
 
 REGISTRO_DEPOIS="$("$RAIZ/deploy/versoes.sh" registrar "depois-$VERSAO_NOVA" 2>/dev/null || echo '(falhou)')"
-printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "${VERSAO_ATUAL:-nenhuma}" "$VERSAO_NOVA" "$([[ $falhou -eq 0 ]] && echo ok || echo FALHA)" \
-  "$(basename "$REGISTRO_ANTES")" >> "$ESTADO_DIR/historico-implantacoes.tsv"
+gravar_historico "$([[ $falhou -eq 0 ]] && echo ok || echo FALHA)"
 msg "registro depois da implantação: $REGISTRO_DEPOIS"
 if [[ $falhou -ne 0 ]]; then
   erro "implantação de $VERSAO_NOVA com falha de saúde. Veja: docker compose -p $PROJETO logs --tail 200 <serviço>"

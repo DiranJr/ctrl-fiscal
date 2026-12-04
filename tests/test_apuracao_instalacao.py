@@ -126,6 +126,80 @@ def test_instalador_aceita_todos_os_arquivos_do_pacote_e_recusa_segredos():
     assert {f for f in recusar if res[f] != "RECUSADO"} == set()
 
 
+# ------------------------------------------------------------------------------------------- implantação: saúde
+def _rodar_bash(script: str, env: dict | None = None):  # noqa: ANN202
+    import subprocess
+
+    bash = _bash()
+    if bash is None:
+        pytest.skip("bash indisponível")
+    # bytes, não texto: no Windows o modo texto trocaria \n por \r\n
+    return subprocess.run([bash, "-c", script], capture_output=True, env={**os.environ, **(env or {})})
+
+
+def test_producao_da_folga_ao_healthcheck_das_apis_python():
+    """Ensaio de 04/12: com 0,20 vCPU o Python da checagem levava 1,4–2,2 s em repouso; na partida passou de 3 s
+    cinco vezes e o nfse-api ficou "unhealthy". Produção mantém o comando da imagem e amplia prazo e carência."""
+    prod = _yaml("deploy/compose.prod.yaml")["services"]
+    for svc in ("core-api", "fiscal-api", "nfse-api", "apuracao-conector"):
+        hc = prod[svc]["healthcheck"]
+        assert "test" not in hc and "disable" not in hc, svc  # o comando continua o HEALTHCHECK da imagem
+        assert "HEALTHCHECK" in _ler(f"services/{svc}/Dockerfile"), svc
+        assert hc["timeout"] == "10s" and hc["start_period"] == "60s", svc
+
+
+def test_esperar_saudavel_aguarda_unhealthy_passageiro_e_desiste_no_prazo(tmp_path):
+    funcao = re.search(r"^esperar_saudavel\(\) \{.*?^\}", _ler("deploy/comum.sh"), re.M | re.S).group(0)
+    seq = tmp_path / "estados"
+    # Cada "docker inspect" devolve o próximo estado da sequência (o último se repete).
+    script = ('erro() { echo "ERRO $*" >&2; }\nsleep() { :; }\n'
+              'docker() { head -n 1 "$SEQ"; if [[ $(wc -l < "$SEQ") -gt 1 ]]; then sed -i 1d "$SEQ"; fi; }\n'
+              + funcao + '\nesperar_saudavel c "$LIMITE"\n')
+
+    def rodar(estados: str, limite: int = 30):  # noqa: ANN202
+        seq.write_bytes((estados.replace(" ", "\n") + "\n").encode())
+        return _rodar_bash(script, {"SEQ": seq.as_posix(), "LIMITE": str(limite)})
+
+    assert rodar("starting unhealthy unhealthy healthy").returncode == 0  # voltou a responder: segue
+    r = rodar("starting exited")
+    assert r.returncode == 1 and b"estado exited" in r.stderr  # parado é definitivo
+    r = rodar("unhealthy", limite=9)
+    assert r.returncode == 1 and b"(estado: unhealthy)" in r.stderr
+
+
+def test_implantar_grava_o_historico_mesmo_interrompida_e_o_rollback_o_segue(tmp_path):
+    """Ensaio de 04/12: o "compose up" falhou (nfse-api "unhealthy"), o set -e encerrou o implantar.sh antes do
+    histórico, e o rollback.sh sem --registro apontou o registro de uma implantação ANTERIOR."""
+    impl = _ler("deploy/implantar.sh")
+    i_trap, i_up = impl.index("trap interrompida EXIT"), impl.index("if ! dc up -d --no-build; then")
+    assert impl.index('install -d -m 700 "$ESTADO_DIR"') < i_trap < impl.index("dc run --rm --no-deps") < i_up
+    assert not re.search(r"^\s*dc up -d --no-build\s*$", impl, re.M)  # falha do up não encerra sem saúde e histórico
+    assert impl.count("historico-implantacoes.tsv") == 1  # só pelo gravar_historico
+    assert impl.index("HISTORICO_GRAVADO=false") < i_trap
+    funcs = "\n".join(re.search(rf"^{f}\(\) \{{.*?^\}}", impl, re.M | re.S).group(0)
+                      for f in ("gravar_historico", "interrompida"))
+    hist = tmp_path / "historico-implantacoes.tsv"
+    hist.write_bytes(b"2026-12-01T10:00:00+00:00\tnenhuma\tvelha\tok\t20261201T100000Z-antes-velha.tsv\n")
+    r = _rodar_bash("set -euo pipefail\nerro() { echo \"ERRO $*\" >&2; }\n"
+                    "VERSAO_ATUAL=velha; VERSAO_NOVA=nova; REGISTRO_ANTES=/x/20261204T120000Z-antes-nova.tsv\n"
+                    "HISTORICO_GRAVADO=false\n"
+                    + funcs + "\ntrap interrompida EXIT\nfalse\necho NAO_CHEGA\n",
+                    {"ESTADO_DIR": tmp_path.as_posix()})
+    assert r.returncode == 1 and b"NAO_CHEGA" not in r.stdout and b"INTERROMPIDA" in r.stderr
+    ultima = hist.read_bytes().decode().splitlines()[-1].split("\t")
+    assert ultima[1:] == ["velha", "nova", "INTERROMPIDA", "20261204T120000Z-antes-nova.tsv"]
+    linha = re.search(r'^\s*(REG="\$\(awk .*historico-implantacoes\.tsv"\)")$', _ler("deploy/rollback.sh"), re.M).group(1)
+    r = _rodar_bash(linha + '\necho "$REG"\n', {"ESTADO_DIR": tmp_path.as_posix()})
+    assert r.stdout.decode().strip() == "20261204T120000Z-antes-nova.tsv"  # o "antes" DESTA implantação
+
+
+def test_restaurar_recusa_com_clareza_registro_sem_servicos():
+    """Registro "antes" da primeira instalação: recusa explícita, não "bad array subscript" (ensaio de 04/12)."""
+    v = _ler("deploy/versoes.sh")
+    guarda = v.index('[[ ${#ID[@]} -gt 0 ]] || morrer "o registro')
+    assert v.index("done < \"$reg\"") < guarda < v.index('mapfile -t escolhidos < <(printf')
+
+
 # ------------------------------------------------------------------------------------------- conector: chave atual
 def test_chave_atual_padrao_e_a_primeira_do_arquivo(monkeypatch):
     import base64
