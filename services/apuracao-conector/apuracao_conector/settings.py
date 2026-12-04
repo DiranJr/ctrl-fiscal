@@ -6,7 +6,7 @@ from ctrl_common.cofre import ler_chaves
 from ctrl_common.config import ConfigError, env, env_bool, secret
 
 # Escopos de cada chamador. O core cifra credenciais (nunca lê de volta); o worker consulta os órgãos.
-ESCOPOS_CORE = {"modulos:read", "credenciais:write"}
+ESCOPOS_CORE = {"modulos:read", "credenciais:write", "credenciais:testar"}
 ESCOPOS_WORKER = {"modulos:read", "cbs:consultar", "ibs:consultar"}
 
 

@@ -160,6 +160,21 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
         if body.orgao != "CBS":
             raise ProblemError(422, "ORGAO_INVALIDO", "Rota exclusiva do módulo CBS.")
 
+    @app.post("/internal/v1/cbs/autenticacao/testar")
+    def cbs_testar_autenticacao(body: EnvelopeIn, request: Request) -> dict:
+        """Teste de conexão pedido pelo administrador: obtém (ou reaproveita) o token NO SERVIDOR. Não consulta débitos
+        nem créditos, não consome a cota de 4 consultas e nunca devolve token, client_id ou segredo."""
+        auth.authenticate(request, "credenciais:testar")
+        exigir_cbs(body)
+        prov = chamar(provedor_cbs, body.ambiente)
+        if not prov.simulado:
+            chamar(prov.testar_autenticacao, None)  # bloqueado antes de abrir a credencial
+        r = chamar(prov.testar_autenticacao, abrir(body))
+        return {"autenticado": bool(r.get("autenticado")), "token_reaproveitado": bool(r.get("token_reaproveitado")),
+                "token_valido_ate": r.get("token_valido_ate"), "token_obtido_em": r.get("token_obtido_em"),
+                "simulado": prov.simulado,
+                "contrato": cbs_contrato.CONTRATO}
+
     @app.post("/internal/v1/cbs/solicitacoes")
     def cbs_solicitar(body: CbsSolicitarIn, request: Request) -> dict:
         auth.authenticate(request, "cbs:consultar")

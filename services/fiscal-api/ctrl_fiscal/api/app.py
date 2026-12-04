@@ -50,8 +50,9 @@ def db_session(request: Request) -> Iterator[Session]:
         yield s
 
 
-def company_ctx(permission: str) -> Callable[..., CompanyCtx]:
-    """Valida JWT e confere a autorização ATUAL no core (não confia no token)."""
+def company_ctx(permission: str | tuple[str, ...]) -> Callable[..., CompanyCtx]:
+    """Valida JWT e confere a autorização ATUAL no core (não confia no token). Tupla = basta UMA das permissões."""
+    exigidas = (permission,) if isinstance(permission, str) else tuple(permission)
 
     def dep(company_id: str, request: Request) -> CompanyCtx:
         c = ctx(request)
@@ -74,8 +75,8 @@ def company_ctx(permission: str) -> Callable[..., CompanyCtx]:
             raise ProblemError(503, "AUTHZ_UNAVAILABLE", "Serviço de autorização indisponível.")
         if authz.company.id != company_id:
             raise ProblemError(403, "COMPANY_FORBIDDEN", "Usuário sem acesso a esta empresa.")
-        if permission not in authz.permissions:
-            raise ProblemError(403, "PERMISSION_DENIED", f"Permissão necessária: {permission}.")
+        if not any(p in authz.permissions for p in exigidas):
+            raise ProblemError(403, "PERMISSION_DENIED", f"Permissão necessária: {' ou '.join(exigidas)}.")
         return CompanyCtx(company=authz.company, user_id=claims.user_id, permissions=authz.permissions,
                           session_id=claims.session_id)
 

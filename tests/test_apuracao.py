@@ -801,9 +801,10 @@ def test_dois_workers_em_paralelo_mysql_cota_nunca_passa_de_quatro(ap):
     assert ap["gov"].chamadas["solicitar"] == 4
 
 
-def test_migracoes_0008_0013_aditivas_sem_conceder_permissoes(tmp_path):
-    """Banco existente em core 0007 / fiscal 0012 -> head: só tabelas novas; vínculos e permissões intactos (ninguém
-    ganha permissão da apuração); downgrade volta a 0007/0012 removendo só o que a etapa criou."""
+def test_migracoes_0008_0014_aditivas_sem_conceder_permissoes(tmp_path):
+    """Banco existente em core 0007 / fiscal 0012 -> head: só tabelas novas (core 0009 só acrescenta colunas
+    NULÁVEIS na tabela nova); vínculos e permissões intactos (ninguém ganha permissão da apuração); downgrade volta a
+    0007/0012 removendo só o que a etapa criou."""
     from alembic import command
     from sqlalchemy import create_engine, inspect, text
 
@@ -836,7 +837,14 @@ def test_migracoes_0008_0013_aditivas_sem_conceder_permissoes(tmp_path):
     assert set(inspect(e).get_table_names()) - antes_core == {"apuracao_modulos", "apuracao_vinculos_raiz"}
     assert set(inspect(f).get_table_names()) - antes_fiscal == {
         "apuracao_solicitacoes", "apuracao_cotas", "apuracao_arquivos", "apuracao_observacoes",
-        "apuracao_cbs_registros", "apuracao_ibs_lancamentos"}
+        "apuracao_cbs_registros", "apuracao_ibs_lancamentos", "apuracao_cbs_pagamentos"}
+    cols = {c["name"]: c for c in inspect(e).get_columns("apuracao_modulos")}
+    novas = {"credencial_nome", "credencial_validade", "credencial_validacao_em", "credencial_validacao_resultado",
+             "credencial_validacao_codigo", "credencial_validacao_mensagem", "credencial_validacao_impressao"}
+    assert novas <= set(cols) and all(cols[n]["nullable"] for n in novas)
+    command.downgrade(cfg("core", core), "0008")
+    assert not novas & {c["name"] for c in inspect(create_engine(core)).get_columns("apuracao_modulos")}
+    command.upgrade(cfg("core", core), "head")
     with e.connect() as c:
         assert json.loads(c.execute(text("SELECT permissions FROM memberships")).scalar()) == ["view", "import", "admin"]
         assert c.execute(text("SELECT count(*) FROM apuracao_modulos")).scalar() == 0

@@ -9,13 +9,20 @@ Invariantes (aqui e no banco, nunca só na interface):
 - vínculo à raiz: pedido por quem administra o workspace (admin + apuracao_config), com confirmação que repete
   empresa, CNPJ e raiz; fica PENDENTE até um SUPER_ADMIN validar. Um só workspace por raiz e ambiente (índice único
   em chave_ativa): conflito = recusa, sem troca automática. O vínculo NÃO dá acesso a documentos de filiais;
+- credencial (cadastrar, trocar, remover, testar) exige admin E apuracao_config: ela pode autorizar serviços além da
+  consulta, e o CTRL limita no servidor o que se faz com ela (só consulta CBS; guias e outras operações não existem
+  aqui). "Testar conexão" só obtém o token NO CONECTOR (nunca volta ao navegador) e não consome a cota de consultas.
+  Estados separados: módulo habilitado, credencial cadastrada, autenticação validada (teste), consulta autorizada e
+  sincronização concluída (essas duas só o órgão confirma, numa consulta real: ver fiscal-api);
 - "pronto para consultar" é calculado (módulo habilitado + vínculo ATIVO + credencial + workspace ativo + terceiros
   informados + conector liberado). O conector real está bloqueado em código nesta versão: nenhuma combinação de
   configuração liga uma consulta oficial.
 """
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Request
@@ -41,6 +48,21 @@ NOME_AMBIENTE = {"mock": "Simulação", "restricted": "Produção Restrita", "pr
 NOME_ORGAO = {"CBS": "CBS (Receita Federal)", "IBS": "IBS (Comitê Gestor do IBS)"}
 TERCEIROS = ("NAO_INFORMADO", "NAO_CONSOMEM", "CONSOMEM")
 VIGENTES = ("PENDENTE", "ATIVO")
+VALIDADE_AVISO_DIAS = 30
+PORTAL = {
+    "titulo": "Portal de Serviços da Receita Federal — Gerar Credencial de Acesso para API",
+    "urls": ["https://servicos.receitafederal.gov.br", "https://consumo.tributos.gov.br"],
+    "api": "Reforma Tributária CBS – Apuração Assistida e Devolução de CBS – v2",
+    "orientacao": [
+        "A credencial é gerada no portal oficial, com login gov.br do representante legal ou procurador da matriz "
+        "(ou e-CNPJ). O CTRL nunca pede senha gov.br nem concede o consentimento: ele é dado só no portal.",
+        "No portal, escolha a modalidade \"Chaves Secretas\" e a API \"Reforma Tributária CBS – Apuração Assistida "
+        "e Devolução de CBS – v2\". Copie o client_id e o client_secret entregues e cadastre-os aqui.",
+        "A credencial vale para o estabelecimento matriz (raiz do CNPJ). Remover aqui apaga só a cópia cifrada do "
+        "CTRL: para revogar, use o próprio portal.",
+    ],
+    "fonte": "Receita Integra v1.4 (17/07/2026) e regras das APIs assíncronas v1.1 (14/10/2026).",
+}
 
 # Funções que dependem de contratos externos incompletos: aparecem DESABILITADAS, com o motivo (nunca escondidas).
 FUNCOES_DESABILITADAS = [
@@ -62,6 +84,31 @@ FUNCOES_DESABILITADAS = [
 
 def raiz_de(cnpj: str) -> str:
     return cnpj[:8]
+
+
+def hoje_de(c: Company, now: datetime) -> date:
+    return now.astimezone(ZoneInfo(c.timezone or "America/Sao_Paulo")).date()
+
+
+def situacao_validade(m: ApuracaoModulo | None, hoje: date) -> dict:
+    """Validade INFORMADA pelo administrador (o portal pode não entregá-la). Sem data = não informada, nunca vigente."""
+    v = m.credencial_validade if m is not None and m.credencial_envelope else None
+    if v is None:
+        return {"validade": None, "situacao": "NAO_INFORMADA", "dias": None}
+    dias = (v - hoje).days
+    sit = "VENCIDA" if dias < 0 else ("VENCE_EM_BREVE" if dias <= VALIDADE_AVISO_DIAS else "VIGENTE")
+    return {"validade": v.isoformat(), "situacao": sit, "dias": dias}
+
+
+def validacao_atual(m: ApuracaoModulo | None) -> dict | None:
+    """Último teste de conexão DA CREDENCIAL ATUAL (trocar a credencial descarta o resultado anterior)."""
+    if (m is None or not m.credencial_envelope or not m.credencial_validacao_resultado
+            or m.credencial_validacao_impressao != m.credencial_impressao
+            or (m.credencial_atualizada_em and m.credencial_validacao_em
+                and m.credencial_validacao_em < m.credencial_atualizada_em)):
+        return None
+    return {"resultado": m.credencial_validacao_resultado, "em": m.credencial_validacao_em,
+            "codigo": m.credencial_validacao_codigo, "mensagem": m.credencial_validacao_mensagem}
 
 
 # ------------------------------------------------------------------------------------------- acesso
@@ -132,7 +179,7 @@ def _vinculo_vigente(s: Session, company_id: str, ambiente: str) -> ApuracaoVinc
 
 
 def bloqueios(c: Company, w: Workspace | None, m: ApuracaoModulo | None, v: ApuracaoVinculoRaiz | None,
-              conector: dict | None, orgao: str, ambiente: str) -> list[dict]:
+              conector: dict | None, orgao: str, ambiente: str, hoje: date) -> list[dict]:
     """Por que este módulo NÃO consulta o órgão agora. Lista vazia nunca acontece com o conector real bloqueado."""
     from .seed import DEMO_CNPJS  # noqa: PLC0415
 
@@ -156,6 +203,14 @@ def bloqueios(c: Company, w: Workspace | None, m: ApuracaoModulo | None, v: Apur
             add("CREDENCIAL_AUSENTE", "Credencial da API (client_id/client_secret) não cadastrada.", "workspace")
         elif m.credencial_raiz != raiz_de(c.cnpj):
             add("CREDENCIAL_DE_OUTRA_RAIZ", "Credencial cifrada para outra raiz: cadastre de novo.", "workspace")
+        else:
+            if situacao_validade(m, hoje)["situacao"] == "VENCIDA":
+                add("CREDENCIAL_VENCIDA", "Credencial vencida (pela validade informada): gere outra no portal e "
+                                          "troque aqui.", "workspace")
+            val = validacao_atual(m)
+            if val is not None and val["resultado"] == "RECUSADA":
+                add("AUTENTICACAO_RECUSADA", "O órgão recusou a autenticação desta credencial no último teste de "
+                                             "conexão: confira no portal e troque a credencial.", "workspace")
         terceiros = m.terceiros_consomem if m is not None else "NAO_INFORMADO"
         if terceiros == "NAO_INFORMADO":
             add("TERCEIROS_NAO_INFORMADO", "Informe se ERP ou contador já consomem a API com a mesma credencial ou "
@@ -182,11 +237,14 @@ def bloqueios(c: Company, w: Workspace | None, m: ApuracaoModulo | None, v: Apur
     return out
 
 
-def _cred_out(m: ApuracaoModulo | None) -> dict:
+def _cred_out(m: ApuracaoModulo | None, hoje: date) -> dict:
+    """Só metadados: nunca client_id, segredo, envelope ou token. "presente" = Credencial cadastrada (não validada)."""
     if m is None or not m.credencial_envelope:
-        return {"presente": False, "impressao": None, "kid": None, "atualizada_em": None}
+        return {"presente": False, "impressao": None, "kid": None, "atualizada_em": None, "nome": None, "raiz": None,
+                "validade": situacao_validade(None, hoje), "validacao": None}
     return {"presente": True, "impressao": m.credencial_impressao, "kid": m.credencial_kid,
-            "atualizada_em": m.credencial_atualizada_em}
+            "atualizada_em": m.credencial_atualizada_em, "nome": m.credencial_nome, "raiz": m.credencial_raiz,
+            "validade": situacao_validade(m, hoje), "validacao": validacao_atual(m)}
 
 
 def _vinculo_out(v: ApuracaoVinculoRaiz | None) -> dict | None:
@@ -197,7 +255,8 @@ def _vinculo_out(v: ApuracaoVinculoRaiz | None) -> dict | None:
             "decidido_por": v.decidido_por, "decidido_em": v.decidido_em, "motivo": v.motivo}
 
 
-def config_out(s: Session, c: Company, conector: dict | None) -> dict:
+def config_out(s: Session, c: Company, conector: dict | None, now: datetime) -> dict:
+    hoje = hoje_de(c, now)
     w = s.scalar(select(Workspace).where(Workspace.company_id == c.id))
     mods = {(m.orgao, m.ambiente): m for m in s.scalars(select(ApuracaoModulo).where(ApuracaoModulo.company_id == c.id))}
     vinc = {a: _vinculo_vigente(s, c.id, a) for a in AMBIENTES}
@@ -205,12 +264,12 @@ def config_out(s: Session, c: Company, conector: dict | None) -> dict:
     for orgao in ORGAOS:
         for amb in AMBIENTES:
             m = mods.get((orgao, amb))
-            bl = bloqueios(c, w, m, vinc[amb], conector, orgao, amb)
+            bl = bloqueios(c, w, m, vinc[amb], conector, orgao, amb, hoje)
             modulos.append({
                 "orgao": orgao, "orgao_nome": NOME_ORGAO[orgao], "ambiente": amb, "ambiente_nome": NOME_AMBIENTE[amb],
                 "habilitado": bool(m and m.habilitado), "consulta_automatica": bool(m and m.consulta_automatica),
                 "terceiros_consomem": m.terceiros_consomem if m else "NAO_INFORMADO",
-                "version": m.version if m else 0, "credencial": _cred_out(m) if orgao == "CBS" else None,
+                "version": m.version if m else 0, "credencial": _cred_out(m, hoje) if orgao == "CBS" else None,
                 # IBS nesta versão: só importação de arquivo (exige módulo habilitado e vínculo ativo).
                 "importacao_arquivo": orgao == "IBS" and not [b for b in bl if b["code"] in (
                     "MODULO_DESABILITADO", "VINCULO_RAIZ_AUSENTE", "VINCULO_RAIZ_PENDENTE", "WORKSPACE_INATIVO",
@@ -225,7 +284,7 @@ def config_out(s: Session, c: Company, conector: dict | None) -> dict:
             "vinculos": {a: _vinculo_out(vinc[a]) for a in AMBIENTES},
             "historico_vinculos": [_vinculo_out(v) for v in hist],
             "conector": None if conector is None else {k: conector.get(k) for k in ("configurado", "disponivel")},
-            "funcoes_desabilitadas": FUNCOES_DESABILITADAS,
+            "funcoes_desabilitadas": FUNCOES_DESABILITADAS, "portal_credencial": PORTAL,
             "aviso": "A integração real com os órgãos está bloqueada nesta versão: só o governo SIMULADO (ambiente "
                      "Simulação) responde. Nada aqui é apuração oficial."}
 
@@ -236,7 +295,7 @@ def config_out(s: Session, c: Company, conector: dict | None) -> dict:
                     "vínculo à raiz e por que cada módulo não consulta.")
 def get_config(request: Request, acc: CompanyAccess = Depends(acesso("apuracao_config", "apuracao_view")),
                s: Session = Depends(db_session)) -> dict:
-    return config_out(s, s.get(Company, acc.company.id), situacao_conector(request))
+    return config_out(s, s.get(Company, acc.company.id), situacao_conector(request), ctx(request).clock.now())
 
 
 class ModuloPatch(BaseModel):
@@ -283,7 +342,11 @@ def put_modulo(company_id: str, orgao: Literal["CBS", "IBS"], ambiente: Literal[
               details={"orgao": orgao, "ambiente": ambiente, "de": antes, "para": depois,
                        "consulta_real_ligada": False})
         s.commit()
-    return config_out(s, c, situacao_conector(request))
+    return config_out(s, c, situacao_conector(request), ctx(request).clock.now())
+
+
+NomeCred = Field(None, min_length=1, max_length=80, description="Nome dado à credencial no portal (identificação).")
+ValidadeCred = Field(None, description="Validade informada pelo administrador, se o portal a mostrar (opcional).")
 
 
 class CredencialIn(BaseModel):
@@ -291,18 +354,44 @@ class CredencialIn(BaseModel):
     client_id: SecretStr = Field(min_length=1, max_length=200)
     client_secret: SecretStr = Field(min_length=1, max_length=500)
     confirmation_cnpj_raiz: str = Field(pattern=r"^[0-9A-Z]{8}$", description="Repete a raiz do CNPJ do workspace.")
+    nome: str | None = NomeCred
+    validade: date | None = ValidadeCred
+
+
+class CredencialMeta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    nome: str | None = NomeCred
+    validade: date | None = ValidadeCred
+    version: int = Field(ge=1, description="Versão lida do módulo. Divergente = 409.")
+
+
+ADMIN_CREDENCIAL = acesso("admin", "apuracao_config", todas=True)
+
+
+def _validade_ok(c: Company, validade: date | None, now: datetime) -> None:
+    if validade is not None and validade < hoje_de(c, now):
+        raise ProblemError(422, "VALIDADE_VENCIDA", "A validade informada já passou: gere outra credencial no portal. "
+                                                    "Nada foi alterado.",
+                           errors=[{"field": "validade", "code": "VALIDADE_VENCIDA"}])
+
+
+def _limpar_validacao(m: ApuracaoModulo) -> None:
+    m.credencial_validacao_em = m.credencial_validacao_resultado = m.credencial_validacao_codigo = None
+    m.credencial_validacao_mensagem = m.credencial_validacao_impressao = None
 
 
 @router.put("/companies/{company_id}/apuracao/modulos/{orgao}/{ambiente}/credencial", responses=ERRS,
             summary="Cadastra/troca a credencial do órgão (SÓ GRAVAÇÃO): cifrada no conector; nunca devolvida.")
 def put_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal["mock", "restricted", "production"],
-                   body: CredencialIn, request: Request, acc: CompanyAccess = Depends(acesso("apuracao_config")),
+                   body: CredencialIn, request: Request, acc: CompanyAccess = Depends(ADMIN_CREDENCIAL),
                    s: Session = Depends(db_session)) -> dict:
+    """Salvar NÃO testa a conexão e NÃO inicia sincronização: o teste é uma ação explícita (…/credencial/testar)."""
     c = s.get(Company, acc.company.id, with_for_update=True)
     raiz = raiz_de(c.cnpj)
     if body.confirmation_cnpj_raiz != raiz:
         raise ProblemError(409, "RAIZ_CONFIRMATION_MISMATCH", "A raiz confirmada não é a deste workspace. Nada foi "
                                                               "alterado.")
+    _validade_ok(c, body.validade, ctx(request).clock.now())
     http = _conector(request)
     try:
         r = http.post("/internal/v1/credenciais/cifrar", headers=_headers(request), timeout=10.0, json={
@@ -325,19 +414,153 @@ def put_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal["mo
     m.credencial_envelope, m.credencial_kid = env["envelope"], env["kid"]
     m.credencial_impressao, m.credencial_raiz = env["impressao"], raiz
     m.credencial_atualizada_em, m.credencial_atualizada_por = now, acc.user.id
+    m.credencial_nome, m.credencial_validade = body.nome, body.validade
+    _limpar_validacao(m)  # credencial nova = autenticação ainda não validada
     m.version = (m.version or 0) + 1
     m.updated_by, m.updated_at = acc.user.id, now
     audit(s, now, "apuracao.credencial_" + ("trocada" if troca else "cadastrada"), actor_id=acc.user.id,
           company_id=c.id, target_type="apuracao_modulo", target_id=f"{orgao}:{ambiente}", trace_id=trace_id_for(request),
-          details={"orgao": orgao, "ambiente": ambiente, "impressao": env["impressao"], "kid": env["kid"]})
+          details={"orgao": orgao, "ambiente": ambiente, "impressao": env["impressao"], "kid": env["kid"],
+                   "nome": body.nome, "validade": body.validade.isoformat() if body.validade else None,
+                   "sincronizacao_iniciada": False})
     s.commit()
-    return config_out(s, c, situacao_conector(request))
+    return config_out(s, c, situacao_conector(request), ctx(request).clock.now())
+
+
+@router.patch("/companies/{company_id}/apuracao/modulos/{orgao}/{ambiente}/credencial", responses=ERRS,
+              summary="Atualiza só o nome e a validade informada da credencial cadastrada (o segredo não muda).")
+def patch_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal["mock", "restricted", "production"],
+                     body: CredencialMeta, request: Request, acc: CompanyAccess = Depends(ADMIN_CREDENCIAL),
+                     s: Session = Depends(db_session)) -> dict:
+    c = s.get(Company, acc.company.id)
+    now = ctx(request).clock.now()
+    m = _modulo(s, c.id, orgao, ambiente, lock=True)
+    if m is None or not m.credencial_envelope:
+        raise ProblemError(409, "CREDENCIAL_AUSENTE", "Nenhuma credencial cadastrada neste ambiente.")
+    if body.version != m.version:
+        raise ProblemError(409, "VERSION_CONFLICT", "O módulo foi alterado em outra sessão. Recarregue e revise. "
+                                                    "Nada foi alterado.")
+    if "validade" in body.model_fields_set:
+        _validade_ok(c, body.validade, now)
+
+    def meta() -> dict:
+        return {"nome": m.credencial_nome,
+                "validade": m.credencial_validade.isoformat() if m.credencial_validade else None}
+
+    antes = meta()
+    if "nome" in body.model_fields_set:
+        m.credencial_nome = body.nome
+    if "validade" in body.model_fields_set:
+        m.credencial_validade = body.validade
+    depois = meta()
+    if antes != depois:
+        m.version += 1
+        m.updated_by, m.updated_at = acc.user.id, now
+        audit(s, now, "apuracao.credencial_metadados", actor_id=acc.user.id, company_id=c.id,
+              target_type="apuracao_modulo", target_id=f"{orgao}:{ambiente}", trace_id=trace_id_for(request),
+              details={"orgao": orgao, "ambiente": ambiente, "impressao": m.credencial_impressao, "de": antes,
+                       "para": depois})
+    s.commit()
+    return config_out(s, c, situacao_conector(request), now)
+
+
+def _http_do_orgao(d: dict) -> int | None:
+    for e in d.get("errors") or []:
+        campo = str(e.get("field") or "") if isinstance(e, dict) else ""
+        if campo.startswith("http_") and campo[5:].isdigit():
+            return int(campo[5:])
+    return None
+
+
+@router.post("/companies/{company_id}/apuracao/modulos/{orgao}/{ambiente}/credencial/testar", responses=ERRS,
+             summary="Testar conexão (ação explícita): o conector obtém ou reaproveita o token NO SERVIDOR. Não consulta "
+                     "débitos nem créditos, não consome a cota e não devolve token.")
+def testar_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal["mock", "restricted", "production"],
+                      request: Request, acc: CompanyAccess = Depends(ADMIN_CREDENCIAL),
+                      s: Session = Depends(db_session)) -> dict:
+    from .seed import DEMO_CNPJS  # noqa: PLC0415
+
+    c = s.get(Company, acc.company.id)
+    raiz = raiz_de(c.cnpj)
+    if c.cnpj in DEMO_CNPJS and ambiente != "mock":
+        raise ProblemError(422, "DEMO_COMPANY_OFFICIAL_BLOCKED", "Empresa de demonstração não usa ambientes oficiais.")
+    m = _modulo(s, c.id, orgao, ambiente)
+    if m is None or not m.credencial_envelope:
+        raise ProblemError(409, "CREDENCIAL_AUSENTE", "Nenhuma credencial cadastrada neste ambiente: nada a testar.")
+    if m.credencial_raiz != raiz:
+        raise ProblemError(409, "CREDENCIAL_DE_OUTRA_RAIZ", "Credencial cifrada para outra raiz: cadastre de novo.")
+    envelope, impressao = m.credencial_envelope, m.credencial_impressao
+    s.rollback()  # não segura o registro durante a chamada ao conector
+    http = _conector(request)
+    try:
+        r = http.post("/internal/v1/cbs/autenticacao/testar", headers=_headers(request), timeout=30.0, json={
+            "company_id": c.id, "orgao": orgao, "ambiente": ambiente, "cnpj_raiz": raiz, "envelope": envelope})
+    except httpx.HTTPError:
+        raise ProblemError(503, "APURACAO_CONECTOR_INDISPONIVEL", "Conector da apuração indisponível. Nada foi "
+                                                                  "testado.") from None
+    try:
+        d = r.json()
+    except ValueError:
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    http_orgao = _http_do_orgao(d)
+    erro = next((e for e in d.get("errors") or [] if isinstance(e, dict)), {})
+    if r.status_code == 200 and d.get("autenticado"):
+        resultado, codigo = "VALIDADA", None
+        if d.get("token_reaproveitado"):
+            mensagem = ("Token ainda válido reaproveitado do servidor: a autenticação foi confirmada pelo órgão em "
+                        f"{d.get('token_obtido_em')} (UTC). Uma revogação feita depois no portal só aparece quando o "
+                        "token expirar.")
+        else:
+            mensagem = "Autenticação aceita agora pelo órgão (token obtido e guardado só no servidor)."
+        mensagem = (mensagem + (" Governo SIMULADO." if d.get("simulado") else ""))[:300]
+    elif r.status_code == 424 and http_orgao in (401, 403):
+        resultado, codigo = "RECUSADA", str(erro.get("code") or f"HTTP_{http_orgao}")[:60]
+        mensagem = (f"O órgão recusou a autenticação (HTTP {http_orgao}): " + str(erro.get("message") or ""))[:300]
+    else:
+        resultado, codigo, mensagem = None, None, None
+    now = ctx(request).clock.now()
+    m = _modulo(s, c.id, orgao, ambiente, lock=True)
+    if m is None or m.credencial_impressao != impressao or m.credencial_envelope != envelope:
+        s.rollback()
+        raise ProblemError(409, "CREDENCIAL_ALTERADA", "A credencial foi trocada ou removida durante o teste. "
+                                                       "Recarregue e teste de novo.")
+    detalhes = {"orgao": orgao, "ambiente": ambiente, "impressao": impressao, "resultado": resultado or "SEM_RESULTADO",
+                "http_conector": r.status_code, "http_orgao": http_orgao, "codigo": codigo or d.get("code"),
+                "token_reaproveitado": bool(d.get("token_reaproveitado")), "token_obtido_em": d.get("token_obtido_em"),
+                "simulado": bool(d.get("simulado"))}
+    if resultado is not None:
+        m.credencial_validacao_em, m.credencial_validacao_resultado = now, resultado
+        m.credencial_validacao_codigo, m.credencial_validacao_mensagem = codigo, mensagem
+        m.credencial_validacao_impressao = impressao
+    audit(s, now, "apuracao.credencial_testada", actor_id=acc.user.id, company_id=c.id,
+          target_type="apuracao_modulo", target_id=f"{orgao}:{ambiente}", trace_id=trace_id_for(request),
+          details=detalhes)
+    s.commit()
+    if resultado is None:
+        if r.status_code == 503 and d.get("code") == "CONECTOR_BLOQUEADO":
+            raise ProblemError(409, "TESTE_BLOQUEADO", "Teste indisponível neste ambiente: a integração real com a "
+                               "Receita Federal está bloqueada nesta versão. Nada foi enviado.",
+                               errors=[{"code": e.get("code"), "message": e.get("message")}
+                                       for e in d.get("errors") or [] if isinstance(e, dict)])
+        if r.status_code == 429 or http_orgao == 429:
+            raise ProblemError(429, "LIMITE_TOKEN", "O órgão limita a 2 tokens por hora por credencial. Tente mais "
+                                                    "tarde; o resultado anterior foi mantido.")
+        if r.status_code == 422:
+            raise ProblemError(409, "CREDENCIAL_INVALIDA", "A credencial cifrada não abre para este workspace, órgão, "
+                                                           "ambiente e raiz: cadastre de novo.")
+        raise ProblemError(503, "ORGAO_INDISPONIVEL", "O órgão ou o conector não responderam como esperado. Nada foi "
+                                                      "concluído; o resultado anterior foi mantido.")
+    return {"resultado": resultado, "mensagem": mensagem, "codigo": codigo, "em": now,
+            "token_reaproveitado": bool(d.get("token_reaproveitado")), "token_obtido_em": d.get("token_obtido_em"),
+            "config": config_out(s, c, situacao_conector(request), now)}
 
 
 @router.delete("/companies/{company_id}/apuracao/modulos/{orgao}/{ambiente}/credencial", responses=ERRS,
-               summary="Remove a credencial cadastrada (o envelope é apagado; consultas param).")
+               summary="Remove a cópia local da credencial (o envelope é apagado; consultas param). NÃO revoga no "
+                       "portal da Receita Federal: a revogação é feita lá.")
 def delete_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal["mock", "restricted", "production"],
-                      request: Request, acc: CompanyAccess = Depends(acesso("apuracao_config")),
+                      request: Request, acc: CompanyAccess = Depends(ADMIN_CREDENCIAL),
                       s: Session = Depends(db_session)) -> dict:
     c = s.get(Company, acc.company.id)
     m = _modulo(s, c.id, orgao, ambiente, lock=True)
@@ -345,14 +568,16 @@ def delete_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal[
         now = ctx(request).clock.now()
         impressao = m.credencial_impressao
         m.credencial_envelope = m.credencial_kid = m.credencial_impressao = m.credencial_raiz = None
+        m.credencial_nome = m.credencial_validade = None
+        _limpar_validacao(m)
         m.credencial_atualizada_em, m.credencial_atualizada_por = now, acc.user.id
         m.version += 1
         m.updated_by, m.updated_at = acc.user.id, now
         audit(s, now, "apuracao.credencial_removida", actor_id=acc.user.id, company_id=c.id,
               target_type="apuracao_modulo", target_id=f"{orgao}:{ambiente}", trace_id=trace_id_for(request),
-              details={"orgao": orgao, "ambiente": ambiente, "impressao": impressao})
+              details={"orgao": orgao, "ambiente": ambiente, "impressao": impressao, "revogada_no_portal": False})
         s.commit()
-    return config_out(s, c, situacao_conector(request))
+    return config_out(s, c, situacao_conector(request), ctx(request).clock.now())
 
 
 class VinculoConfirmacao(BaseModel):
@@ -506,9 +731,10 @@ def decidir_vinculo(vinculo_id: str, body: DecisaoIn, request: Request, cu: Curr
 
 
 # ------------------------------------------------------------------------------------------- interno
-def _interno(s: Session, c: Company, com_credencial: bool) -> dict:
+def _interno(s: Session, c: Company, com_credencial: bool, now: datetime) -> dict:
     from .seed import DEMO_CNPJS  # noqa: PLC0415
 
+    hoje = hoje_de(c, now)
     w = s.scalar(select(Workspace).where(Workspace.company_id == c.id))
     mods = {(m.orgao, m.ambiente): m for m in s.scalars(select(ApuracaoModulo).where(ApuracaoModulo.company_id == c.id))}
     vinc = {a: _vinculo_vigente(s, c.id, a) for a in AMBIENTES}
@@ -516,12 +742,13 @@ def _interno(s: Session, c: Company, com_credencial: bool) -> dict:
     for orgao in ORGAOS:
         for amb in AMBIENTES:
             m = mods.get((orgao, amb))
-            bl = bloqueios(c, w, m, vinc[amb], None, orgao, amb)  # o conector confere os seus bloqueios ao ser chamado
+            bl = bloqueios(c, w, m, vinc[amb], None, orgao, amb, hoje)  # o conector confere os seus bloqueios ao ser chamado
             item = {"orgao": orgao, "ambiente": amb, "habilitado": bool(m and m.habilitado),
                     "consulta_automatica": bool(m and m.consulta_automatica),
                     "terceiros_consomem": m.terceiros_consomem if m else "NAO_INFORMADO",
                     "vinculo_status": vinc[amb].status if vinc[amb] else None,
                     "credencial_presente": bool(m and m.credencial_envelope),
+                    "credencial_atualizada_em": m.credencial_atualizada_em if (m and m.credencial_envelope) else None,
                     "bloqueios": [b["code"] for b in bl]}
             if com_credencial:
                 item["credencial_envelope"] = m.credencial_envelope if (m and not bl) else None
@@ -538,7 +765,7 @@ def interno_config(company_id: str, request: Request, s: Session = Depends(db_se
     c = s.get(Company, company_id)
     if c is None:
         raise ProblemError(404, "COMPANY_NOT_FOUND", "Empresa não encontrada.")
-    return _interno(s, c, False)
+    return _interno(s, c, False, ctx(request).clock.now())
 
 
 @internal.get("/apuracao/alvos")
@@ -555,7 +782,7 @@ def interno_alvos(request: Request, company_id: str | None = Query(None, max_len
         q = q.where(Company.id.in_(ids))
     alvos = []
     for c in s.scalars(q.order_by(Company.id)).all():
-        d = _interno(s, c, True)
+        d = _interno(s, c, True, ctx(request).clock.now())
         for m in d["modulos"]:
             if m["orgao"] == "CBS" and not m["bloqueios"]:
                 alvos.append({"company_id": c.id, "cnpj_raiz": d["cnpj_raiz"], "timezone": c.timezone,

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from ...models import CBS_COLUNAS, ApuracaoArquivo, ApuracaoCbsRegistro, ApuracaoObservacao
 from ..common import store_blob
+from . import pagamentos as pagamentos_d
 from .comum import (
     CONTRATO_CBS,
     DOCUMENTOS,
@@ -126,7 +127,7 @@ def integrar(s: Session, *, company_id: str, ambiente: str, raiz: str, api: str,
              solicitacao_id: str | None = None, tiquete: str | None = None, simulado: bool = False,
              nome: str | None = None, enviado_por: str | None = None) -> ApuracaoArquivo:
     """Guarda o bruto e trata os registros. Mesmo conteúdo já recebido => devolve o arquivo existente (idempotente)."""
-    if api not in LISTA:
+    if api not in LISTA and api not in pagamentos_d.APIS_PAGAMENTO:
         raise ValueError("api inválida")
     sha = hashlib.sha256(dados).hexdigest()
     existente = arquivo_existente(s, company_id, ambiente, "CBS", sha)
@@ -158,6 +159,9 @@ def integrar(s: Session, *, company_id: str, ambiente: str, raiz: str, api: str,
         arq.status, arq.erros = "REJEITADO", [{"code": exc.codigo, "message": exc.mensagem}]
         arq.resumo = {"registros": 0}
         return arq
+    if api in pagamentos_d.APIS_PAGAMENTO:
+        return pagamentos_d.tratar(s, arq, corpo, company_id=company_id, ambiente=ambiente, raiz=raiz, api=api,
+                                   now=now)
 
     # 1) observa cada registro (imutável) e calcula identidades
     itens: list[tuple[ApuracaoObservacao, dict | None]] = []

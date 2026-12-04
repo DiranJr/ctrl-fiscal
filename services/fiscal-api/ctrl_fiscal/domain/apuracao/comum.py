@@ -18,7 +18,10 @@ from zoneinfo import ZoneInfo
 
 SP = ZoneInfo("America/Sao_Paulo")
 AMBIENTES = ("mock", "restricted", "production")
-APIS_CBS = ("debitos", "creditos")
+APIS_CBS = ("debitos", "creditos")  # liberadas pela RFB (consulta real e automática)
+# Documentadas, liberação NÃO confirmada: só o governo SIMULADO (ambiente "mock") as atende nesta versão.
+APIS_SO_SIMULADAS = ("pagamentos", "recolhimentos")
+APIS_CONSULTA = APIS_CBS + APIS_SO_SIMULADAS
 COTA_POR_API_DIA = 4
 VALIDADE_ARQUIVO_HORAS = 48
 JANELA_INCREMENTAL_DIAS = 8

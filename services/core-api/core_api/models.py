@@ -263,6 +263,15 @@ class ApuracaoModulo(Base):
     credencial_raiz: Mapped[str | None] = mapped_column(String(8), nullable=True)  # raiz do dono do envelope (AAD)
     credencial_atualizada_em: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     credencial_atualizada_por: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Migração 0009: identificação e validade INFORMADAS pelo administrador (o portal pode não entregar a validade) e o
+    # resultado do último "Testar conexão" (VALIDADA | RECUSADA), preso à impressão da credencial testada. Sem token.
+    credencial_nome: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    credencial_validade: Mapped[date | None] = mapped_column(Date, nullable=True)
+    credencial_validacao_em: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    credencial_validacao_resultado: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    credencial_validacao_codigo: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    credencial_validacao_mensagem: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    credencial_validacao_impressao: Mapped[str | None] = mapped_column(String(16), nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())

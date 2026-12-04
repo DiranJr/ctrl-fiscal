@@ -18,6 +18,9 @@ class ProvedorCbsReal:
     def _bloquear(self, api: str | None = None) -> None:
         raise ModuloBloqueado("CONTRATO_NAO_CONFIRMADO", contrato.bloqueios_reais(self.ambiente, api))
 
+    def testar_autenticacao(self, cred) -> dict:  # noqa: ANN001
+        self._bloquear()
+
     def solicitar(self, cred, api: str, cnpj_raiz: str) -> dict:  # noqa: ANN001
         self._bloquear(api)
 

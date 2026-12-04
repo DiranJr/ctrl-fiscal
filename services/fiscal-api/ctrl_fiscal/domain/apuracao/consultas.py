@@ -26,7 +26,7 @@ from ...models import ApuracaoCota, ApuracaoSolicitacao
 from ..common import DomainError, audit
 from ..leases import lease_free, try_acquire
 from . import cbs
-from .comum import APIS_CBS, COTA_POR_API_DIA, LIMITE_PROCESSAMENTO_MIN, VALIDADE_ARQUIVO_HORAS, dia_sp
+from .comum import APIS_CBS, APIS_CONSULTA, APIS_SO_SIMULADAS, COTA_POR_API_DIA, LIMITE_PROCESSAMENTO_MIN, VALIDADE_ARQUIVO_HORAS, dia_sp
 
 log = logging.getLogger("ctrl.apuracao")
 ATIVOS = ("AGENDADA", "AGUARDANDO", "BAIXANDO")
@@ -46,14 +46,17 @@ def cota_usada(s: Session, raiz: str, ambiente: str, now: datetime) -> dict:
     rows = s.execute(select(ApuracaoCota.api, func.count()).where(
         ApuracaoCota.cnpj_raiz == raiz, ApuracaoCota.ambiente == ambiente, ApuracaoCota.dia == dia)
         .group_by(ApuracaoCota.api)).all()
-    usados = {api: 0 for api in APIS_CBS} | {a: n for a, n in rows}
+    usados = {api: 0 for api in APIS_CONSULTA} | {a: n for a, n in rows}
     return {"dia": dia.isoformat(), "limite_por_api": COTA_POR_API_DIA, "usadas": usados,
             "restantes": {a: max(0, COTA_POR_API_DIA - n) for a, n in usados.items()}}
 
 
 def criar(s: Session, *, company_id: str, ambiente: str, raiz: str, api: str, origem: str, user_id: str | None,
           now: datetime, trace_id: str | None = None) -> ApuracaoSolicitacao:
-    if api not in APIS_CBS:
+    if api in APIS_SO_SIMULADAS and ambiente != "mock":
+        raise DomainError(422, "API_NAO_LIBERADA", f"Consulta de {api}: só documentada pela RFB (liberação não "
+                                                   "confirmada). Disponível apenas no ambiente Simulação.")
+    if api not in APIS_CONSULTA:
         raise DomainError(422, "API_NAO_LIBERADA", "Só débitos e créditos foram liberados pela RFB.")
     if cota_usada(s, raiz, ambiente, now)["restantes"][api] <= 0:
         raise DomainError(409, "COTA_ESGOTADA", f"As {COTA_POR_API_DIA} consultas de hoje para {api} já foram usadas "
@@ -121,6 +124,47 @@ def _finalizar(s: Session, sol: ApuracaoSolicitacao, status: str, now: datetime,
 
 def _dono(sol: ApuracaoSolicitacao) -> dict:
     return {"company_id": sol.company_id, "orgao": "CBS", "ambiente": sol.ambiente, "cnpj_raiz": sol.cnpj_raiz}
+
+
+def _prefixo_http(e: ApuracaoErro) -> str:
+    """Status HTTP do ÓRGÃO (não do conector), para distinguir recusa de autenticação/autorização (401/403) de limite
+    ou falha: "[HTTP 401] ". Vazio quando o órgão não respondeu."""
+    for d in e.detalhes:
+        campo = str(d.get("field") or "") if isinstance(d, dict) else ""
+        if campo.startswith("http_") and campo[5:].isdigit():
+            return f"[HTTP {campo[5:]}] "
+    return ""
+
+
+def conexao(s: Session, company_id: str, ambiente: str, credencial_desde: datetime | None) -> dict:
+    """Estados 4 e 5 da conexão CBS, SÓ pelo que o órgão respondeu a consultas reais da credencial atual:
+    - consulta autorizada: o órgão aceitou um pedido (devolveu tíquete) ou recusou com 401/403 (sem tíquete);
+    - sincronização concluída: arquivo baixado e gravado (CONCLUIDA).
+    Antes da primeira consulta, nada é presumido (SEM_CONSULTA / SEM_SINCRONIZACAO)."""
+    if credencial_desde is None:
+        return {"credencial_desde": None,
+                "consulta": {"situacao": "SEM_CREDENCIAL", "em": None, "api": None, "codigo": None, "mensagem": None},
+                "sincronizacao": {"situacao": "SEM_CREDENCIAL", "em": None, "api": None}}
+    base = select(ApuracaoSolicitacao).where(ApuracaoSolicitacao.company_id == company_id,
+                                             ApuracaoSolicitacao.ambiente == ambiente,
+                                             ApuracaoSolicitacao.created_at >= credencial_desde)
+    consulta = {"situacao": "SEM_CONSULTA", "em": None, "api": None, "codigo": None, "mensagem": None}
+    for sol in s.scalars(base.where(ApuracaoSolicitacao.status.in_(("AGUARDANDO", "BAIXANDO", "CONCLUIDA", "ERRO",
+                                                                    "EXPIRADA")))
+                         .order_by(ApuracaoSolicitacao.created_at.desc()).limit(20)):
+        if sol.tiquete:
+            consulta = {"situacao": "AUTORIZADA", "em": sol.solicitado_em, "api": sol.api, "codigo": None,
+                        "mensagem": None}
+            break
+        if sol.status == "ERRO" and (sol.mensagem or "").startswith(("[HTTP 401]", "[HTTP 403]")):
+            consulta = {"situacao": "RECUSADA", "em": sol.finished_at, "api": sol.api, "codigo": sol.codigo,
+                        "mensagem": sol.mensagem}
+            break
+    ultima = s.scalar(base.where(ApuracaoSolicitacao.status == "CONCLUIDA")
+                      .order_by(ApuracaoSolicitacao.finished_at.desc()).limit(1))
+    sinc = ({"situacao": "CONCLUIDA", "em": ultima.finished_at, "api": ultima.api} if ultima is not None
+            else {"situacao": "SEM_SINCRONIZACAO", "em": None, "api": None})
+    return {"credencial_desde": credencial_desde, "consulta": consulta, "sincronizacao": sinc}
 
 
 def _msg_erro(e: ApuracaoErro) -> str:
@@ -253,7 +297,8 @@ def _enviar(sessions, clock, owner, sid, token, conector, core) -> str:  # noqa:
                           "O pedido pode ter chegado ao órgão sem resposta: não será repetido automaticamente. "
                           "Lacuna possível na cobertura.", solicitado_em=inicio)
         codigo = next((d.get("code") for d in e.detalhes if isinstance(d, dict) and d.get("code")), e.codigo)
-        return _final(sessions, clock, sid, token, owner, "ERRO", str(codigo), _msg_erro(e), solicitado_em=inicio)
+        return _final(sessions, clock, sid, token, owner, "ERRO", str(codigo), _prefixo_http(e) + _msg_erro(e),
+                      solicitado_em=inicio)
     tea = int(r.get("tea_segundos") or 60)
     with sessions() as s, s.begin():
         sol = _travar(s, sid, token, owner)

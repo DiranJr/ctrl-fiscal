@@ -672,6 +672,42 @@ class ApuracaoCbsRegistro(Base):
     atualizado_em: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
+class ApuracaoCbsPagamento(Base):
+    """Item da composição de um pagamento CBS (API pagamentos: PCONT e RAD recebidos; API recolhimentos: RAD feitos
+    como adquirente). Valores ARRECADADOS, como vieram: o contrato não informa alocação nem saldo não utilizado.
+    Identidade (raiz, ambiente, API, DARF, sequencial); conteúdo diferente para a mesma identidade = CONFLITO."""
+
+    __tablename__ = "apuracao_cbs_pagamentos"
+    __table_args__ = (UniqueConstraint("identidade", name="uq_apuracao_cbs_pag_identidade"),
+                      Index("ix_apuracao_cbs_pag_pa", "company_id", "ambiente", "api", "pa"),
+                      Index("ix_apuracao_cbs_pag_chave", "company_id", "ambiente", "chave_dfe"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    company_id: Mapped[str] = mapped_column(String(36))
+    ambiente: Mapped[str] = mapped_column(String(16))
+    cnpj_raiz: Mapped[str] = mapped_column(String(8))
+    api: Mapped[str] = mapped_column(String(14))  # pagamentos | recolhimentos
+    identidade: Mapped[str] = mapped_column(String(64))
+    numero_darf: Mapped[str] = mapped_column(String(17))
+    tipo: Mapped[int] = mapped_column(Integer)  # 1 = RAD | 2 = PCONT
+    data_arrecadacao: Mapped[str] = mapped_column(String(10))
+    sequencial: Mapped[int] = mapped_column(Integer)
+    pa: Mapped[str] = mapped_column(String(7))  # YYYY-MM (contrato: "MM/AAAA")
+    vencimento: Mapped[str] = mapped_column(String(10))
+    ni_adquirente: Mapped[str | None] = mapped_column(String(14), nullable=True)
+    ni_contribuinte: Mapped[str | None] = mapped_column(String(14), nullable=True)
+    ni_fornecedor: Mapped[str | None] = mapped_column(String(14), nullable=True)
+    chave_dfe: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    principal: Mapped[Decimal | None] = mapped_column(VALOR, nullable=True)
+    multa: Mapped[Decimal | None] = mapped_column(VALOR, nullable=True)
+    juros: Mapped[Decimal | None] = mapped_column(VALOR, nullable=True)
+    total: Mapped[Decimal | None] = mapped_column(VALOR, nullable=True)
+    situacao: Mapped[str] = mapped_column(String(10))  # ATUAL | CONFLITO | AMBIGUO
+    observacao_id: Mapped[str] = mapped_column(String(36))
+    conflito_observacao_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    arquivo_id: Mapped[str] = mapped_column(String(36))
+    atualizado_em: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
 class ApuracaoIbsLancamento(Base):
     """Lançamento do conta corrente fiscal da operação (IBS, MOC v1.10 Anexo I): linha IMUTÁVEL, somada. Mesma
     identidade com o mesmo conteúdo = ignorada; com conteúdo diferente = CONFLITO (fora da soma)."""

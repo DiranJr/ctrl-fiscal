@@ -11,6 +11,7 @@ Não é o governo: nada aqui prova o comportamento real, só o que os documentos
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 import threading
@@ -22,6 +23,7 @@ from ..base import ErroOrgao, ResultadoIncerto
 from . import contrato
 
 SP = ZoneInfo("America/Sao_Paulo")
+RENOVA_APOS_SEGUNDOS = 300
 GRUPO = {"debitos": ("pa", "debitos"), "creditos": ("pa", "creditos"),
          "pagamentos": ("dataArrecadacao", "pagamentos"), "recolhimentos": ("dataArrecadacao", "pagamentos")}
 
@@ -58,6 +60,18 @@ class GovernoCbsSimulado:
         quando = registrado_em or _dt(registro["atualizacao"])
         with self._lock:
             self._registros.setdefault((raiz, api), []).append((grupo, registro, quando))
+
+    def revogar_credencial(self, client_id: str) -> None:
+        """Revogação no PORTAL (fora do CTRL): a credencial deixa de gerar token e os tokens emitidos param de valer."""
+        with self._lock:
+            self._credenciais.pop(client_id, None)
+            for tok in [t for t, (c, _) in self._tokens.items() if c == client_id]:
+                del self._tokens[tok]
+
+    def invalidar_tokens(self) -> None:
+        """Tokens emitidos deixam de valer antes da hora (ex.: troca de chaves no órgão); a credencial continua."""
+        with self._lock:
+            self._tokens.clear()
 
     def falhar(self, operacao: str, status: int, codigo: str, mensagem: str = "falha simulada") -> None:
         with self._lock:
@@ -101,6 +115,8 @@ class GovernoCbsSimulado:
     def _autorizar(self, token: str, raiz: str | None = None) -> str:
         info = self._tokens.get(token)
         if info is None or info[1] <= self.clock.now():
+            raise ErroOrgao(401, "NAO_AUTORIZADO", "Token inválido ou expirado.")
+        if info[0] not in self._credenciais:
             raise ErroOrgao(401, "NAO_AUTORIZADO", "Token inválido ou expirado.")
         if raiz is not None and raiz not in self._credenciais[info[0]][1]:
             raise ErroOrgao(401, "NAO_AUTORIZADO", "consumidor não autorizado para este NI")
@@ -205,32 +221,62 @@ class GovernoCbsSimulado:
 class ProvedorCbsSimulado:
     """Provedor do ambiente "mock": fala com o governo simulado como o real falaria com a RFB.
 
-    Reaproveita o token por credencial (cache de até 55 min) para não passar do limite de 2 tokens por hora."""
+    Token só no servidor: obtido e renovado aqui, nunca devolvido a quem chama. Cache por credencial (client_id + hash
+    do segredo: trocar o segredo nunca reaproveita o token da credencial anterior), até 5 min antes de expirar, para
+    não passar do limite de 2 tokens por hora. Token recusado (401) numa chamada: descarta e renova UMA vez."""
 
     simulado = True
 
     def __init__(self, governo: GovernoCbsSimulado) -> None:
         self.governo = governo
         self._lock = threading.Lock()
-        self._tokens: dict[str, tuple[str, datetime]] = {}
+        self._tokens: dict[tuple[str, str], tuple[str, datetime, datetime]] = {}  # chave -> (token, válido até, obtido)
 
-    def _token(self, cred) -> str:  # noqa: ANN001
+    @staticmethod
+    def _chave(cred) -> tuple[str, str]:  # noqa: ANN001
+        return cred.client_id, hashlib.sha256(cred.client_secret.encode()).hexdigest()
+
+    def _token(self, cred, renovar: bool = False) -> tuple[str, bool, datetime, datetime]:  # noqa: ANN001
+        """(token, reaproveitado, válido até, obtido em)."""
         with self._lock:
             agora = self.governo.clock.now()
-            atual = self._tokens.get(cred.client_id)
-            if atual is not None and atual[1] > agora:
-                return atual[0]
+            chave = self._chave(cred)
+            atual = self._tokens.get(chave)
+            if not renovar and atual is not None and atual[1] > agora:
+                return atual[0], True, atual[1], atual[2]
+            self._tokens.pop(chave, None)
             r = self.governo.token(cred.client_id, cred.client_secret)
-            self._tokens[cred.client_id] = (r["access_token"], agora + timedelta(seconds=r["expires_in"] - 300))
-            return r["access_token"]
+            ate = agora + timedelta(seconds=r["expires_in"] - 300)
+            self._tokens[chave] = (r["access_token"], ate, agora)
+            return r["access_token"], False, ate, agora
+
+    def _com_token(self, cred, fn):  # noqa: ANN001, ANN202
+        tok, reaproveitado, _, obtido = self._token(cred)
+        try:
+            return fn(tok)
+        except ErroOrgao as exc:
+            # Só renova se o token do cache já tinha mais de 5 min: um token novo recusado não é expiração (pode ser
+            # raiz não autorizada) e renovar gastaria o limite de 2 tokens por hora à toa.
+            if (exc.status != 401 or not reaproveitado
+                    or self.governo.clock.now() - obtido < timedelta(seconds=RENOVA_APOS_SEGUNDOS)):
+                raise
+        tok, _, _, _ = self._token(cred, renovar=True)
+        return fn(tok)
+
+    def testar_autenticacao(self, cred) -> dict:  # noqa: ANN001
+        """Teste de conexão: só obtém (ou reaproveita) o token. Não consulta nada e não consome cota de consulta."""
+        _, reaproveitado, ate, obtido = self._token(cred)
+        return {"autenticado": True, "token_reaproveitado": reaproveitado, "token_valido_ate": ate.isoformat(),
+                "token_obtido_em": obtido.isoformat()}
 
     def solicitar(self, cred, api: str, cnpj_raiz: str) -> dict:  # noqa: ANN001
-        return self.governo.solicitar(self._token(cred), api, cnpj_raiz)
+        return self._com_token(cred, lambda t: self.governo.solicitar(t, api, cnpj_raiz))
 
     def situacao(self, cred, tiquete: str) -> dict:  # noqa: ANN001
-        return self.governo.situacao(self._token(cred), tiquete)
+        return self._com_token(cred, lambda t: self.governo.situacao(t, tiquete))
 
     def baixar(self, cred, tiquete: str) -> bytes:  # noqa: ANN001
-        tok = self._token(cred)
-        link = self.governo.link(tok, tiquete)
-        return self.governo.buscar_url(link["urlAssinada"])  # a URL assinada não sai deste método
+        def fn(tok: str) -> bytes:
+            link = self.governo.link(tok, tiquete)
+            return self.governo.buscar_url(link["urlAssinada"])  # a URL assinada não sai deste método
+        return self._com_token(cred, fn)
