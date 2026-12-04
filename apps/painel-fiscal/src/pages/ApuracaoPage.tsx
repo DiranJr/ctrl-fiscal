@@ -7,6 +7,7 @@ import { AbaProps, mensagemErro, SeloAmbiente, SeloCargaParcial } from '../compo
 import { AbaApuracao, abasVisiveis, ROTULO_ABA } from '../components/apuracao/regras.js';
 import { AbaCobertura } from '../components/apuracao/AbaCobertura.js';
 import { AbaRegistros } from '../components/apuracao/AbaRegistros.js';
+import { AbaPagamentos } from '../components/apuracao/AbaPagamentos.js';
 import { AbaConciliacao } from '../components/apuracao/AbaConciliacao.js';
 import { AbaSincronizacoes } from '../components/apuracao/AbaSincronizacoes.js';
 import { AbaIbs } from '../components/apuracao/AbaIbs.js';
@@ -90,6 +91,7 @@ export const ApuracaoPage: React.FC = () => {
           {aba === 'cobertura' && <AbaCobertura {...props} />}
           {aba === 'debitos' && <AbaRegistros {...props} tipo="debitos" />}
           {aba === 'creditos' && <AbaRegistros {...props} tipo="creditos" />}
+          {aba === 'pagamentos' && <AbaPagamentos {...props} />}
           {aba === 'conciliacao' && <AbaConciliacao {...props} />}
           {aba === 'sincronizacoes' && <AbaSincronizacoes {...props} />}
           {aba === 'ibs' && <AbaIbs {...props} />}

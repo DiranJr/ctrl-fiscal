@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { Badge, Button, Table } from '@ctrl-fiscal/ui';
-import { ApiCbs, NOME_ESTADO_COBERTURA, Solicitacao } from '@ctrl-fiscal/api-client';
+import { ApiCbs, ApiConsulta, NOME_ESTADO_COBERTURA, Solicitacao } from '@ctrl-fiscal/api-client';
 import { ScreenSection, InfoTile } from '../screen/ScreenSection.js';
 import { Notice } from '../screen/Notice.js';
 import { AbaProps, dataHora, mensagemErro, moduloDe } from './comum.js';
 import { motivoNaoConsultar, tomCobertura } from './regras.js';
 
-const NOME_API: Record<ApiCbs, string> = { debitos: 'Débitos CBS', creditos: 'Créditos CBS' };
+const NOME_API: Record<ApiConsulta, string> = {
+  debitos: 'Débitos CBS', creditos: 'Créditos CBS', pagamentos: 'Pagamentos CBS (simulação)', recolhimentos: 'Recolhimentos CBS (simulação)',
+};
 
 /** Situação de cada API CBS: o que já foi carregado (inferido), lacunas, cota do dia e o botão de consulta. */
 export const AbaCobertura: React.FC<AbaProps> = ({ api, companyId, ambiente, estado, config, perms, recarregarEstado, showToast }) => {

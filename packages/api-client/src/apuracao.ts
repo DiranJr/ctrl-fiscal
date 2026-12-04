@@ -9,11 +9,51 @@ import { submeterTicket } from './client.js';
 export type AmbienteApuracao = 'mock' | 'restricted' | 'production';
 export type OrgaoApuracao = 'CBS' | 'IBS';
 export type ApiCbs = 'debitos' | 'creditos';
+/** Pagamentos e recolhimentos: documentados pela RFB, liberação não confirmada (só o ambiente Simulação responde). */
+export type ApiPagamento = 'pagamentos' | 'recolhimentos';
+export type ApiConsulta = ApiCbs | ApiPagamento;
 export type TerceirosConsomem = 'NAO_INFORMADO' | 'NAO_CONSOMEM' | 'CONSOMEM';
 
 export interface BloqueioApuracao { code: string; message: string; escopo: string }
 
-export interface CredencialMeta { presente: boolean; impressao: string | null; kid: string | null; atualizada_em: string | null }
+export type SituacaoValidade = 'NAO_INFORMADA' | 'VIGENTE' | 'VENCE_EM_BREVE' | 'VENCIDA';
+
+/** Último teste de conexão DA CREDENCIAL ATUAL (trocar a credencial descarta o resultado). Nunca traz token. */
+export interface ValidacaoCredencial { resultado: 'VALIDADA' | 'RECUSADA'; em: string; codigo: string | null; mensagem: string | null }
+
+/** Só metadados: o client_id e o segredo nunca voltam do servidor. "presente" = Credencial cadastrada (não validada). */
+export interface CredencialMeta {
+  presente: boolean;
+  impressao: string | null;
+  kid: string | null;
+  atualizada_em: string | null;
+  nome?: string | null;
+  raiz?: string | null;
+  validade?: { validade: string | null; situacao: SituacaoValidade; dias: number | null };
+  validacao?: ValidacaoCredencial | null;
+}
+
+export interface PortalCredencial { titulo: string; urls: string[]; api: string; orientacao: string[]; fonte: string }
+
+export interface TesteCredencial {
+  resultado: 'VALIDADA' | 'RECUSADA';
+  mensagem: string;
+  codigo: string | null;
+  em: string;
+  token_reaproveitado: boolean;
+  token_obtido_em: string | null;
+  config: ConfigApuracao;
+}
+
+export type SituacaoConsultaConexao = 'SEM_CREDENCIAL' | 'SEM_CONSULTA' | 'AUTORIZADA' | 'RECUSADA';
+
+/** Estados 4 e 5: só o que o órgão respondeu a consultas reais da credencial atual. */
+export interface ConexaoCbs {
+  ambiente: AmbienteApuracao;
+  credencial_desde: string | null;
+  consulta: { situacao: SituacaoConsultaConexao; em: string | null; api: string | null; codigo: string | null; mensagem: string | null };
+  sincronizacao: { situacao: 'SEM_CREDENCIAL' | 'SEM_SINCRONIZACAO' | 'CONCLUIDA'; em: string | null; api: string | null };
+}
 
 export interface ModuloApuracao {
   orgao: OrgaoApuracao;
@@ -56,6 +96,7 @@ export interface ConfigApuracao {
   historico_vinculos: VinculoRaiz[];
   conector: { configurado?: boolean; disponivel?: boolean } | null;
   funcoes_desabilitadas: FuncaoDesabilitada[];
+  portal_credencial?: PortalCredencial;
   aviso: string;
 }
 
@@ -84,7 +125,7 @@ export interface CoberturaApi {
 
 export interface Solicitacao {
   id: string;
-  api: ApiCbs;
+  api: ApiConsulta;
   ambiente: AmbienteApuracao;
   origem: 'MANUAL' | 'AUTOMATICA';
   status: string;
@@ -117,7 +158,8 @@ export interface EstadoApuracao {
   cnpj_raiz: string;
   modulos: { CBS: ModuloInterno; IBS: ModuloInterno };
   cobertura: { ambiente: string; apis: Record<ApiCbs, CoberturaApi>; inferido: boolean; aviso: string };
-  cota: { dia: string; limite_por_api: number; usadas: Record<ApiCbs, number>; restantes: Record<ApiCbs, number> };
+  cota: { dia: string; limite_por_api: number; usadas: Partial<Record<ApiConsulta, number>> & Record<ApiCbs, number>;
+    restantes: Partial<Record<ApiConsulta, number>> & Record<ApiCbs, number> };
   ultimas_solicitacoes: Solicitacao[];
   periodos: string[];
   ibs: TotaisIbs;
@@ -150,6 +192,65 @@ export interface RegistrosCbs extends Pagina<RegistroCbs> {
   totais: { api: ApiCbs; pa: string | null; registros_somados: number; fora_dos_totais: Record<string, number>;
     registros_com_zero_por_regra: number; valores: Record<string, string | null> };
   nota: string;
+}
+
+export interface PagamentoCbs {
+  id: string;
+  api: ApiPagamento;
+  numero_darf: string;
+  tipo: 1 | 2;
+  tipo_nome: string | null;
+  data_arrecadacao: string;
+  sequencial: number;
+  pa: string;
+  vencimento: string;
+  ni_adquirente: string | null;
+  ni_contribuinte: string | null;
+  ni_fornecedor: string | null;
+  chave_dfe: string | null;
+  principal: string | null;
+  multa: string | null;
+  juros: string | null;
+  total: string | null;
+  situacao: 'ATUAL' | 'CONFLITO' | 'AMBIGUO';
+  arquivo_id: string;
+  /** O contrato não informa: sempre null (nunca estimado). */
+  alocado: null;
+  saldo_nao_utilizado: null;
+}
+
+export interface TotaisPagamentos {
+  pa: string | null;
+  fora_dos_totais: Record<string, number>;
+  valores: { pcont: string | null; rad_recebido: string | null; rad_recolhido: string | null };
+  itens: { pcont: number; rad_recebido: number; rad_recolhido: number };
+  nao_informado: string[];
+}
+
+export interface PagamentosCbs extends Pagina<PagamentoCbs> {
+  totais: TotaisPagamentos;
+  somente_simulacao: boolean;
+  liberacao: string;
+  nao_informado: string[];
+}
+
+export interface RegistroDetalhe {
+  registro: RegistroCbs;
+  documento_ctrl: { id: string; numero: string | null; status: string; competencia: string | null; emissao: string | null; vcbs: string | null } | null;
+  documento_ctrl_motivo: string | null;
+  rad_vinculados: PagamentoCbs[];
+  rad_vinculados_nota: string;
+  nao_informado: string[];
+}
+
+export interface ResumoPeriodo {
+  pa: string;
+  ambiente: AmbienteApuracao;
+  debitos: RegistrosCbs['totais'];
+  creditos: RegistrosCbs['totais'];
+  pagamentos: TotaisPagamentos;
+  resultado_apuracao: { valor: null; situacao: 'NAO_INFORMADO'; motivo: string };
+  avisos: string[];
 }
 
 export interface VersaoRegistro {
@@ -267,10 +368,22 @@ export class ApuracaoApi {
     return this.core(`/companies/${companyId}/apuracao/modulos/${orgao}/${ambiente}`, json('PUT', body));
   }
 
-  /** Só escrita: o segredo vai ao conector, que devolve o envelope cifrado; a tela nunca relê o segredo. */
+  /** Só escrita: o segredo vai ao conector, que devolve o envelope cifrado; a tela nunca relê o segredo.
+   *  Salvar não testa a conexão nem inicia sincronização. */
   salvarCredencial(companyId: string, ambiente: AmbienteApuracao,
-    body: { client_id: string; client_secret: string; confirmation_cnpj_raiz: string }): Promise<ConfigApuracao> {
+    body: { client_id: string; client_secret: string; confirmation_cnpj_raiz: string; nome?: string | null; validade?: string | null }): Promise<ConfigApuracao> {
     return this.core(`/companies/${companyId}/apuracao/modulos/CBS/${ambiente}/credencial`, json('PUT', body));
+  }
+
+  /** Só nome e validade informada (o segredo não muda). */
+  atualizarCredencial(companyId: string, ambiente: AmbienteApuracao,
+    body: { nome?: string | null; validade?: string | null; version: number }): Promise<ConfigApuracao> {
+    return this.core(`/companies/${companyId}/apuracao/modulos/CBS/${ambiente}/credencial`, json('PATCH', body));
+  }
+
+  /** Testar conexão: o servidor obtém/reaproveita o token; nada de token chega aqui. Não consome a cota. */
+  testarCredencial(companyId: string, ambiente: AmbienteApuracao): Promise<TesteCredencial> {
+    return this.core(`/companies/${companyId}/apuracao/modulos/CBS/${ambiente}/credencial/testar`, { method: 'POST' });
   }
 
   removerCredencial(companyId: string, ambiente: AmbienteApuracao): Promise<ConfigApuracao> {
@@ -299,18 +412,34 @@ export class ApuracaoApi {
     return this.fiscal(companyId, `/apuracao/estado${qs({ ambiente })}`);
   }
 
-  consultarCbs(companyId: string, api: ApiCbs, ambiente: AmbienteApuracao, idempotencyKey: string): Promise<Solicitacao> {
+  consultarCbs(companyId: string, api: ApiConsulta, ambiente: AmbienteApuracao, idempotencyKey: string): Promise<Solicitacao> {
     return this.fiscal(companyId, '/apuracao/cbs/consultas', {
       ...json('POST', { api, ambiente }), headers: { 'Idempotency-Key': idempotencyKey },
     });
   }
 
-  listarSolicitacoes(companyId: string, f: { ambiente?: AmbienteApuracao; api?: ApiCbs; page?: number; page_size?: number } = {}): Promise<Pagina<Solicitacao>> {
+  listarSolicitacoes(companyId: string, f: { ambiente?: AmbienteApuracao; api?: ApiConsulta; page?: number; page_size?: number } = {}): Promise<Pagina<Solicitacao>> {
     return this.fiscal(companyId, `/apuracao/cbs/solicitacoes${qs(f)}`);
   }
 
   listarRegistros(companyId: string, f: { api: ApiCbs; ambiente?: AmbienteApuracao; pa?: string; situacao?: string; chave?: string; page?: number; page_size?: number }): Promise<RegistrosCbs> {
     return this.fiscal(companyId, `/apuracao/cbs/registros${qs(f)}`);
+  }
+
+  conexaoCbs(companyId: string, ambiente: AmbienteApuracao): Promise<ConexaoCbs> {
+    return this.fiscal(companyId, `/apuracao/cbs/conexao${qs({ ambiente })}`);
+  }
+
+  registroDetalhe(companyId: string, registroId: string): Promise<RegistroDetalhe> {
+    return this.fiscal(companyId, `/apuracao/cbs/registros/${registroId}`);
+  }
+
+  listarPagamentos(companyId: string, f: { api: ApiPagamento; ambiente?: AmbienteApuracao; pa?: string; tipo?: number; chave?: string; page?: number; page_size?: number }): Promise<PagamentosCbs> {
+    return this.fiscal(companyId, `/apuracao/cbs/pagamentos${qs(f)}`);
+  }
+
+  resumo(companyId: string, pa: string, ambiente?: AmbienteApuracao): Promise<ResumoPeriodo> {
+    return this.fiscal(companyId, `/apuracao/cbs/resumo${qs({ pa, ambiente })}`);
   }
 
   versoesRegistro(companyId: string, registroId: string): Promise<{ registro: RegistroCbs; versoes: VersaoRegistro[] }> {

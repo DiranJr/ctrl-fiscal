@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cargaParcial, formatarValorApuracao, motivoBloqueio } from '@ctrl-fiscal/api-client';
 import {
-  abasVisiveis, confirmacaoRaizOk, motivoNaoConsultar, paValido, podePedirVinculo, podeVerApuracao, tomConciliacao,
+  abasVisiveis, confirmacaoRaizOk, etapasConexao, motivoNaoConsultar, paValido, podeAdministrarCredencial, podePedirVinculo,
+  podeVerApuracao, tomConciliacao,
 } from '../src/components/apuracao/regras.ts';
 
 test('menu só aparece com alguma permissão da apuração', () => {
@@ -65,4 +66,75 @@ test('situações da conciliação e período', () => {
   assert.equal(tomConciliacao('AGUARDANDO_CARGA'), 'PROCESSING');
   assert.equal(paValido('2027-01'), true);
   assert.equal(paValido('2027-13'), false);
+});
+
+test('aba Pagamentos CBS aparece para quem vê a apuração', () => {
+  assert.ok(abasVisiveis(['apuracao_view']).includes('pagamentos'));
+  assert.ok(!abasVisiveis(['apuracao_export']).includes('pagamentos'));
+});
+
+test('administrar a credencial CBS exige admin E apuracao_config', () => {
+  assert.equal(podeAdministrarCredencial(['apuracao_config']), false);
+  assert.equal(podeAdministrarCredencial(['admin', 'apuracao_view']), false);
+  assert.equal(podeAdministrarCredencial(['admin', 'apuracao_config']), true);
+  assert.equal(podeAdministrarCredencial(null), false);
+});
+
+const cred = (extra: Record<string, unknown> = {}) => ({
+  presente: true, impressao: 'abcd1234', kid: 'k1', atualizada_em: '2026-12-04T10:00:00Z',
+  validade: { validade: null, situacao: 'NAO_INFORMADA' as const, dias: null }, validacao: null, ...extra,
+});
+const semConsulta = {
+  consulta: { situacao: 'SEM_CONSULTA' as const, em: null, api: null, codigo: null, mensagem: null },
+  sincronizacao: { situacao: 'SEM_SINCRONIZACAO' as const, em: null, api: null },
+};
+const estados = (e: ReturnType<typeof etapasConexao>) => e.map((x) => x.estado).join(',');
+
+test('cinco estados: nada configurado', () => {
+  const e = etapasConexao({ habilitado: false, credencial: { presente: false, impressao: null, kid: null, atualizada_em: null } }, null);
+  assert.deepEqual(e.map((x) => x.etapa), ['modulo', 'credencial', 'autenticacao', 'consulta', 'sincronizacao']);
+  assert.equal(estados(e), 'PENDENTE,PENDENTE,PENDENTE,PENDENTE,PENDENTE');
+});
+
+test('credencial preenchida NÃO é autenticação validada', () => {
+  const e = etapasConexao({ habilitado: true, credencial: cred() }, semConsulta);
+  assert.equal(estados(e), 'OK,OK,PENDENTE,PENDENTE,PENDENTE');
+  assert.match(e[2].texto, /Testar conexão/);
+});
+
+test('autenticação validada NÃO é consulta autorizada nem sincronização', () => {
+  const e = etapasConexao({ habilitado: true, credencial: cred({ validacao: { resultado: 'VALIDADA', em: '2026-12-04T10:05:00Z', codigo: null, mensagem: null } }) }, semConsulta);
+  assert.equal(estados(e), 'OK,OK,OK,PENDENTE,PENDENTE');
+  assert.match(e[3].texto, /autenticar não basta/);
+});
+
+test('autenticação recusada e validade vencida aparecem como falha', () => {
+  const e = etapasConexao({ habilitado: true, credencial: cred({
+    validade: { validade: '2026-11-01', situacao: 'VENCIDA', dias: -33 },
+    validacao: { resultado: 'RECUSADA', em: '2026-12-04T10:05:00Z', codigo: 'http_401', mensagem: 'Recusada [HTTP 401]' },
+  }) }, semConsulta);
+  assert.equal(estados(e), 'OK,FALHA,FALHA,PENDENTE,PENDENTE');
+  assert.equal(e[2].texto, 'Recusada [HTTP 401]');
+});
+
+test('consulta autorizada e sincronização concluída só pelo que o órgão respondeu', () => {
+  const e = etapasConexao({ habilitado: true, credencial: cred({ validacao: { resultado: 'VALIDADA', em: 'x', codigo: null, mensagem: null } }) }, {
+    consulta: { situacao: 'AUTORIZADA', em: 'x', api: 'debitos', codigo: null, mensagem: null },
+    sincronizacao: { situacao: 'CONCLUIDA', em: 'x', api: 'debitos' },
+  });
+  assert.equal(estados(e), 'OK,OK,OK,OK,OK');
+  const r = etapasConexao({ habilitado: true, credencial: cred() }, {
+    consulta: { situacao: 'RECUSADA', em: 'x', api: 'debitos', codigo: 'ERRO', mensagem: '[HTTP 403] sem escopo' },
+    sincronizacao: { situacao: 'SEM_SINCRONIZACAO', em: null, api: null },
+  });
+  assert.equal(r[3].estado, 'FALHA');
+});
+
+test('sem credencial, estados 3 a 5 não herdam resultado antigo', () => {
+  const e = etapasConexao({ habilitado: true, credencial: { presente: false, impressao: null, kid: null, atualizada_em: null,
+    validacao: { resultado: 'VALIDADA', em: 'x', codigo: null, mensagem: null } } }, {
+    consulta: { situacao: 'AUTORIZADA', em: 'x', api: 'debitos', codigo: null, mensagem: null },
+    sincronizacao: { situacao: 'CONCLUIDA', em: 'x', api: 'debitos' },
+  });
+  assert.equal(estados(e), 'OK,PENDENTE,PENDENTE,PENDENTE,PENDENTE');
 });

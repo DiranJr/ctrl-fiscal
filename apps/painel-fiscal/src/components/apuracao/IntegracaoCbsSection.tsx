@@ -1,0 +1,323 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Badge, Button, Input, Modal, Select } from '@ctrl-fiscal/ui';
+import {
+  AmbienteApuracao, ConexaoCbs, ConfigApuracao, ModuloApuracao, NOME_AMBIENTE, TesteCredencial,
+} from '@ctrl-fiscal/api-client';
+import { useFiscal, logSafe } from '../../context/FiscalContext.js';
+import { ScreenSection } from '../screen/ScreenSection.js';
+import { Notice } from '../screen/Notice.js';
+import { dataHora, LinhaRotulo, mensagemErro, Mono, moduloDe } from './comum.js';
+import {
+  confirmacaoRaizOk, EstadoEtapa, etapasConexao, normalizarRaiz, podeAdministrarCredencial, podeConfigurar,
+} from './regras.js';
+
+const AMBIENTES: AmbienteApuracao[] = ['mock', 'restricted', 'production'];
+
+const SELO_ETAPA: Record<EstadoEtapa, { status: string; label: string }> = {
+  OK: { status: 'AUTHORIZED', label: 'Sim' },
+  PENDENTE: { status: 'DRAFT', label: 'Não' },
+  FALHA: { status: 'REJECTED', label: 'Falhou' },
+  ATENCAO: { status: 'WARNING', label: 'Atenção' },
+};
+
+const VALIDADE: Record<string, string> = {
+  NAO_INFORMADA: 'Não informada (o portal pode não entregar a validade)',
+  VIGENTE: 'Vigente',
+  VENCE_EM_BREVE: 'Vence em breve',
+  VENCIDA: 'Vencida',
+};
+
+function hojeIso(): string {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+}
+
+/** Configurações → Integrações fiscais → Apuração Assistida CBS. O segredo só vai ao servidor (que o cifra no cofre do
+ *  conector); a tela nunca o relê, nunca recebe token e não guarda nada no navegador. Salvar não testa nem sincroniza. */
+export const IntegracaoCbsSection: React.FC = () => {
+  const { currentCompany, clients, showToast } = useFiscal();
+  const api = clients.apuracao;
+  const companyId = currentCompany?.id || '';
+  const perms = currentCompany?.permissions || [];
+  const admin = podeAdministrarCredencial(perms);
+  const configurar = podeConfigurar(perms);
+  const [ambiente, setAmbiente] = useState<AmbienteApuracao>(
+    (AMBIENTES as string[]).includes(currentCompany?.environment || '') ? (currentCompany?.environment as AmbienteApuracao) : 'mock');
+  const [config, setConfig] = useState<ConfigApuracao | null>(null);
+  const [conexao, setConexao] = useState<ConexaoCbs | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [teste, setTeste] = useState<TesteCredencial | null>(null);
+  const [formAberto, setFormAberto] = useState(false);
+  const [metaAberto, setMetaAberto] = useState(false);
+  const [remover, setRemover] = useState(false);
+
+  const carregar = useCallback(async () => {
+    if (!api || !companyId) return;
+    try {
+      const [c, x] = await Promise.all([api.getConfig(companyId), api.conexaoCbs(companyId, ambiente).catch(() => null)]);
+      setConfig(c);
+      setConexao(x);
+      setErro(null);
+    } catch (err) {
+      logSafe('integração CBS', err);
+      setErro(mensagemErro(err, 'Não foi possível carregar a integração CBS.'));
+    }
+  }, [api, companyId, ambiente]);
+
+  useEffect(() => {
+    setTeste(null);
+    void carregar();
+  }, [carregar]);
+
+  if (!api) return null;
+
+  const modulo = config ? moduloDe(config, 'CBS', ambiente) : undefined;
+  const cred = modulo?.credencial;
+  const portal = config?.portal_credencial;
+  const etapas = etapasConexao(modulo, conexao);
+
+  const executar = async (fn: () => Promise<unknown>, ok: string) => {
+    setOcupado(true);
+    try {
+      await fn();
+      showToast(ok, 'success');
+      await carregar();
+      return true;
+    } catch (err) {
+      showToast(mensagemErro(err), 'error');
+      await carregar();
+      return false;
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const testar = async () => {
+    if (!api) return;
+    setOcupado(true);
+    try {
+      const r = await api.testarCredencial(companyId, ambiente);
+      setTeste(r);
+      setConfig(r.config);
+      showToast(r.resultado === 'VALIDADA' ? 'Autenticação validada.' : 'Autenticação recusada pelo órgão.',
+        r.resultado === 'VALIDADA' ? 'success' : 'error');
+      setConexao(await api.conexaoCbs(companyId, ambiente).catch(() => null));
+    } catch (err) {
+      setTeste(null);
+      showToast(mensagemErro(err, 'Não foi possível testar a conexão.'), 'error');
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  return (
+    <ScreenSection title="Integrações fiscais · Apuração Assistida CBS"
+      description="Credencial da Receita Federal para consultar débitos e créditos da CBS deste workspace."
+      actions={<Select aria-label="Ambiente da integração CBS" value={ambiente} onChange={(e) => setAmbiente(e.target.value as AmbienteApuracao)}
+        options={AMBIENTES.map((a) => ({ value: a, label: NOME_AMBIENTE[a] }))} />}>
+      <div className="pf-stack" style={{ gap: '1rem' }}>
+        {ambiente === 'mock' && (
+          <Notice variant="warning" title="Simulação">Governo simulado, sem valor fiscal. Use apenas credenciais fictícias neste ambiente.</Notice>
+        )}
+        {erro && <Notice variant="error" title="Erro">{erro}</Notice>}
+        {!config ? <p className="pf-muted">Carregando…</p> : !modulo ? (
+          <Notice variant="neutral">Módulo CBS indisponível neste ambiente.</Notice>
+        ) : (
+          <>
+            <ol aria-label="Estados da integração CBS" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(11rem, 1fr))', gap: '0.5rem' }}>
+              {etapas.map((e, i) => (
+                <li key={e.etapa} className="pf-tile" data-variant="outline" data-etapa={e.etapa} data-estado={e.estado}>
+                  <div className="pf-tile-label">{i + 1}. {e.titulo}</div>
+                  <div className="pf-tile-value"><Badge status={SELO_ETAPA[e.estado].status} customLabel={SELO_ETAPA[e.estado].label} size="sm" /></div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '0.25rem' }}>{e.texto}</div>
+                </li>
+              ))}
+            </ol>
+
+            <div className="pf-stack" style={{ gap: '0.35rem' }}>
+              <LinhaRotulo rotulo="Integração">{portal?.api || 'Reforma Tributária CBS – Apuração Assistida e Devolução de CBS – v2'}</LinhaRotulo>
+              <LinhaRotulo rotulo="Raiz do CNPJ autorizada"><Mono>{cred?.raiz || config.cnpj_raiz}</Mono>{!cred?.presente && ' (do workspace)'}</LinhaRotulo>
+              <LinhaRotulo rotulo="Credencial">
+                {cred?.presente ? <>Credencial cadastrada · impressão <Mono>{cred.impressao}</Mono> · {dataHora(cred.atualizada_em)}</> : 'Nenhuma credencial cadastrada'}
+              </LinhaRotulo>
+              {cred?.presente && <LinhaRotulo rotulo="Nome de identificação">{cred.nome || '—'}</LinhaRotulo>}
+              {cred?.presente && (
+                <LinhaRotulo rotulo="Validade">
+                  {cred.validade?.validade ? `${cred.validade.validade.split('-').reverse().join('/')} · ` : ''}
+                  {VALIDADE[cred.validade?.situacao || 'NAO_INFORMADA']}
+                  {cred.validade?.dias != null && cred.validade.dias >= 0 ? ` (${cred.validade.dias} dia(s))` : ''}
+                </LinhaRotulo>
+              )}
+              {cred?.presente && (
+                <LinhaRotulo rotulo="Última validação">
+                  {cred.validacao ? `${cred.validacao.resultado === 'VALIDADA' ? 'Validada' : 'Recusada'} em ${dataHora(cred.validacao.em)}` : 'Nunca testada com esta credencial'}
+                </LinhaRotulo>
+              )}
+              {conexao?.sincronizacao.em && <LinhaRotulo rotulo="Última sincronização">{dataHora(conexao.sincronizacao.em)}</LinhaRotulo>}
+            </div>
+
+            {teste && (
+              <Notice variant={teste.resultado === 'VALIDADA' ? 'success' : 'error'}
+                title={teste.resultado === 'VALIDADA' ? 'Autenticação validada' : 'Autenticação recusada'}>{teste.mensagem}</Notice>
+            )}
+
+            {modulo.bloqueios.length > 0 && (
+              <details style={{ fontSize: '0.8125rem' }}>
+                <summary>Por que ainda não consulta ({modulo.bloqueios.length})</summary>
+                <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem' }}>{modulo.bloqueios.map((b) => <li key={b.code}>{b.message}</li>)}</ul>
+              </details>
+            )}
+
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {configurar && (
+                <Button size="sm" variant="outline" isLoading={ocupado} onClick={() => executar(() => api.salvarModulo(companyId, 'CBS', ambiente, {
+                  habilitado: !modulo.habilitado, consulta_automatica: modulo.habilitado ? false : modulo.consulta_automatica,
+                  terceiros_consomem: modulo.terceiros_consomem, version: modulo.version,
+                }), modulo.habilitado ? 'Módulo desabilitado.' : 'Módulo habilitado.')}>
+                  {modulo.habilitado ? 'Desabilitar módulo' : 'Habilitar módulo'}
+                </Button>
+              )}
+              {admin && (
+                <>
+                  <Button size="sm" onClick={() => setFormAberto(true)}>{cred?.presente ? 'Substituir credencial' : 'Cadastrar credencial'}</Button>
+                  {cred?.presente && <Button size="sm" variant="outline" isLoading={ocupado} onClick={testar}>Testar conexão</Button>}
+                  {cred?.presente && <Button size="sm" variant="ghost" onClick={() => setMetaAberto(true)}>Editar nome e validade</Button>}
+                  {cred?.presente && <Button size="sm" variant="danger" onClick={() => setRemover(true)}>Remover credencial</Button>}
+                </>
+              )}
+            </div>
+            {!admin && (
+              <p className="pf-help" style={{ margin: 0 }}>
+                Cadastrar, substituir, testar ou remover a credencial exige as permissões "Administrar" e "Configurar apuração" neste workspace.
+              </p>
+            )}
+            <p className="pf-help" style={{ margin: 0 }}>
+              Salvar a credencial não testa a conexão e não inicia sincronização. A credencial não libera geração de guias nem outras
+              operações: o CTRL só consulta, e cada ação continua limitada pelas permissões do CTRL.
+            </p>
+          </>
+        )}
+
+        {portal && (
+          <details style={{ fontSize: '0.8125rem' }}>
+            <summary>Onde obter a credencial ({portal.titulo})</summary>
+            <ul style={{ margin: '0.5rem 0 0', paddingLeft: '1.25rem' }}>
+              {portal.orientacao.map((o) => <li key={o} style={{ marginBottom: '0.35rem' }}>{o}</li>)}
+            </ul>
+            <p style={{ margin: '0.5rem 0 0' }}>
+              Portal oficial:{' '}
+              {portal.urls.map((u, i) => (
+                <React.Fragment key={u}>{i > 0 && ' · '}<a href={u} target="_blank" rel="noopener noreferrer">{u.replace('https://', '')}</a></React.Fragment>
+              ))}
+            </p>
+            <p className="pf-help" style={{ margin: '0.35rem 0 0' }}>Fonte: {portal.fonte}</p>
+          </details>
+        )}
+      </div>
+
+      {config && modulo && (
+        <FormCredencial aberto={formAberto} fechar={() => setFormAberto(false)} raiz={config.cnpj_raiz} substituir={!!cred?.presente}
+          ambiente={ambiente} ocupado={ocupado}
+          salvar={(b) => executar(() => api.salvarCredencial(companyId, ambiente, b),
+            'Credencial cadastrada (cifrada; não é exibida de volta). Use "Testar conexão" para validar.')} />
+      )}
+      {config && modulo && cred?.presente && (
+        <FormMeta aberto={metaAberto} fechar={() => setMetaAberto(false)} modulo={modulo} ocupado={ocupado}
+          salvar={(b) => executar(() => api.atualizarCredencial(companyId, ambiente, b), 'Nome e validade atualizados.')} />
+      )}
+      <Modal isOpen={remover} onClose={() => setRemover(false)} title="Remover credencial do CTRL"
+        description="Apaga só a cópia cifrada guardada no CTRL. A credencial continua válida na Receita Federal: para revogá-la, use o portal oficial."
+        footer={<>
+          <Button variant="ghost" onClick={() => setRemover(false)}>Voltar</Button>
+          <Button variant="danger" isLoading={ocupado} onClick={async () => {
+            if (await executar(() => api.removerCredencial(companyId, ambiente), 'Credencial removida do CTRL (não revogada no portal).')) {
+              setRemover(false);
+              setTeste(null);
+            }
+          }}>Remover do CTRL</Button>
+        </>}>
+        <p style={{ fontSize: '0.875rem', margin: 0 }}>
+          Depois de remover, as consultas automáticas deste ambiente param. Os dados já carregados ficam preservados.
+        </p>
+      </Modal>
+    </ScreenSection>
+  );
+};
+
+const FormCredencial: React.FC<{
+  aberto: boolean; fechar: () => void; raiz: string; substituir: boolean; ambiente: AmbienteApuracao; ocupado: boolean;
+  salvar: (b: { client_id: string; client_secret: string; confirmation_cnpj_raiz: string; nome: string | null; validade: string | null }) => Promise<boolean>;
+}> = ({ aberto, fechar, raiz, substituir, ambiente, ocupado, salvar }) => {
+  const [nome, setNome] = useState('');
+  const [cid, setCid] = useState('');
+  const [seg, setSeg] = useState('');
+  const [validade, setValidade] = useState('');
+  const [conf, setConf] = useState('');
+  const limpar = () => {
+    setNome('');
+    setCid('');
+    setSeg('');
+    setValidade('');
+    setConf('');
+  };
+  const sair = () => {
+    limpar();
+    fechar();
+  };
+  const validadeOk = !validade || validade >= hojeIso();
+  return (
+    <Modal isOpen={aberto} onClose={sair} title={substituir ? 'Substituir credencial CBS' : 'Cadastrar credencial CBS'} maxWidth="600px"
+      description={`Ambiente ${NOME_AMBIENTE[ambiente]}. Informe o client_id e o client_secret entregues pelo portal da Receita Federal (modalidade "Chaves Secretas"). O CTRL nunca pede senha gov.br.`}
+      footer={<>
+        <Button variant="ghost" onClick={sair}>Cancelar</Button>
+        <Button disabled={!cid.trim() || !seg || !confirmacaoRaizOk(conf, raiz) || !validadeOk} isLoading={ocupado} onClick={async () => {
+          if (await salvar({ client_id: cid.trim(), client_secret: seg, confirmation_cnpj_raiz: normalizarRaiz(conf),
+            nome: nome.trim() || null, validade: validade || null })) sair();
+        }}>{substituir ? 'Substituir' : 'Cadastrar'}</Button>
+      </>}>
+      <form className="pf-stack" style={{ gap: '0.75rem' }} autoComplete="off" onSubmit={(e) => e.preventDefault()}>
+        <Input label="Nome de identificação (opcional)" value={nome} onChange={(e) => setNome(e.target.value)} maxLength={80}
+          helperText="Só para reconhecer a credencial no CTRL. Não coloque segredos aqui." />
+        <Input label="client_id" value={cid} onChange={(e) => setCid(e.target.value)} autoComplete="off" maxLength={200} spellCheck={false} />
+        <Input label="client_secret" type="password" value={seg} onChange={(e) => setSeg(e.target.value)} autoComplete="new-password" maxLength={500}
+          helperText="Enviado só ao servidor e cifrado no cofre. Depois de salvo não é exibido de volta." />
+        <Input label="Validade informada pelo portal (opcional)" type="date" value={validade} min={hojeIso()} onChange={(e) => setValidade(e.target.value)}
+          error={validadeOk ? undefined : 'A validade não pode estar no passado.'}
+          helperText="Deixe em branco se o portal não informar." />
+        <Input label={`Confirme a raiz do CNPJ autorizada (${raiz})`} value={conf} onChange={(e) => setConf(e.target.value)} autoComplete="off" maxLength={10} />
+        {substituir && <Notice variant="info">A credencial atual será substituída e o resultado do último teste será descartado.</Notice>}
+      </form>
+    </Modal>
+  );
+};
+
+const FormMeta: React.FC<{
+  aberto: boolean; fechar: () => void; modulo: ModuloApuracao; ocupado: boolean;
+  salvar: (b: { nome: string | null; validade: string | null; version: number }) => Promise<boolean>;
+}> = ({ aberto, fechar, modulo, ocupado, salvar }) => {
+  const [nome, setNome] = useState(modulo.credencial?.nome || '');
+  const [validade, setValidade] = useState(modulo.credencial?.validade?.validade || '');
+  useEffect(() => {
+    if (aberto) {
+      setNome(modulo.credencial?.nome || '');
+      setValidade(modulo.credencial?.validade?.validade || '');
+    }
+  }, [aberto, modulo.credencial?.nome, modulo.credencial?.validade?.validade]);
+  const validadeOk = !validade || validade >= hojeIso();
+  return (
+    <Modal isOpen={aberto} onClose={fechar} title="Editar nome e validade" description="O segredo não muda. Para trocar a credencial, use Substituir."
+      footer={<>
+        <Button variant="ghost" onClick={fechar}>Cancelar</Button>
+        <Button disabled={!validadeOk} isLoading={ocupado} onClick={async () => {
+          if (await salvar({ nome: nome.trim() || null, validade: validade || null, version: modulo.version })) fechar();
+        }}>Salvar</Button>
+      </>}>
+      <div className="pf-stack" style={{ gap: '0.75rem' }}>
+        <Input label="Nome de identificação" value={nome} onChange={(e) => setNome(e.target.value)} maxLength={80} />
+        <Input label="Validade informada pelo portal" type="date" value={validade} min={hojeIso()} onChange={(e) => setValidade(e.target.value)}
+          error={validadeOk ? undefined : 'A validade não pode estar no passado.'} helperText="Deixe em branco se o portal não informar." />
+      </div>
+    </Modal>
+  );
+};

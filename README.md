@@ -488,6 +488,12 @@ apuração** (SUPER_ADMIN). Nada nela é apuração oficial nem guia de pagament
 - **Cofre de credenciais**: `client_id`/`client_secret` da RFB são só de gravação; o conector `apuracao-conector`
   cifra (AES-256-GCM, AAD amarrada a empresa, órgão, ambiente e raiz) e o core guarda só o envelope. Segredo,
   token e URL assinada nunca voltam à tela, a logs ou a exportações.
+- **Credencial CBS** em **Configurações → Integrações fiscais → Apuração Assistida CBS** (core, migração 0009):
+  cadastrar, substituir, editar nome e validade informada, **Testar conexão** (ação explícita) e remover, só com
+  `admin` + `apuracao_config`. Cinco estados separados: módulo habilitado, credencial cadastrada, autenticação
+  validada, consulta autorizada (só quando o órgão aceita uma consulta) e sincronização concluída. O token é
+  obtido, reaproveitado e renovado no servidor e nunca chega ao navegador. Remover apaga só a cópia local: para
+  revogar, use o portal da Receita Federal. Salvar não testa nem sincroniza; a credencial não libera guias.
 - **Consulta CBS** (fiscal-api + worker, migração fiscal 0013): débitos e créditos, 4 chamadas por API, dia e
   raiz (slot único no banco: nunca passa do limite, mesmo com vários workers), tíquete acompanhado com espera,
   arquivo baixado em até 48 h, sha256 conferido e bruto guardado. Pedido com resultado incerto não é reenviado.
@@ -501,9 +507,15 @@ apuração** (SUPER_ADMIN). Nada nela é apuração oficial nem guia de pagament
   recusadas. Pendências do CGIBS (hash do extrato, tabela MOV, escopo do ID) exibidas e não presumidas.
 - **Exportação** Excel ou PDF (permissão `apuracao_export`), com cobertura no cabeçalho e marcas "CARGA PARCIAL"
   e "SIMULAÇÃO".
+- **Detalhe e resumo** (confronto com o manual "Primeiros Passos 1", 07/07/2025): detalhe do débito ou crédito com
+  documento de origem e RAD ligados pela chave; resumo do período em blocos separados (débitos, créditos,
+  pagamentos arrecadados). Resultado da apuração, alocação de pagamento e saldo não utilizado não vêm no contrato
+  e aparecem como "não informado", nunca calculados. Pagamento não extingue débito; nota de compra não libera
+  crédito: só o registro oficial.
 
 **Desabilitado nesta versão** (contratos externos incompletos ou não autorizados): consulta CBS real (formato do
-`/token` e URL da produção restrita não publicados), pagamentos e recolhimentos CBS, consulta IBS por API e
+`/token` e URL da produção restrita não publicados), pagamentos e recolhimentos CBS fora da Simulação (aba e
+tabela da migração fiscal 0014 prontas, liberação pela RFB não confirmada), consulta IBS por API e
 webhook (rota e segurança não especificadas), guias RAD/PCONT. Só o ambiente **Simulação** responde, com o governo
 simulado, que é recusado com `APP_ENV=production`.
 

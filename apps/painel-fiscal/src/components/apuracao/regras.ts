@@ -1,15 +1,16 @@
 // Regras de exibição da Apuração assistida (puras, testadas em test/apuracao.test.ts). Ocultar é cosmético: o
 // backend confere cada permissão e cada bloqueio de novo.
-import type { CoberturaApi, ModuloApuracao, SituacaoConciliacao } from '@ctrl-fiscal/api-client';
+import type { CoberturaApi, ConexaoCbs, ModuloApuracao, SituacaoConciliacao } from '@ctrl-fiscal/api-client';
 
 export const PERMISSOES_APURACAO = ['apuracao_config', 'apuracao_view', 'apuracao_export'] as const;
 
-export type AbaApuracao = 'cobertura' | 'debitos' | 'creditos' | 'conciliacao' | 'sincronizacoes' | 'ibs' | 'configuracao' | 'exportar';
+export type AbaApuracao = 'cobertura' | 'debitos' | 'creditos' | 'pagamentos' | 'conciliacao' | 'sincronizacoes' | 'ibs' | 'configuracao' | 'exportar';
 
 export const ROTULO_ABA: Record<AbaApuracao, string> = {
   cobertura: 'Cobertura',
   debitos: 'Débitos CBS',
   creditos: 'Créditos CBS',
+  pagamentos: 'Pagamentos CBS',
   conciliacao: 'Conciliação',
   sincronizacoes: 'Sincronizações',
   ibs: 'IBS (arquivo)',
@@ -29,7 +30,7 @@ export function podeVerApuracao(perms: readonly string[] | null | undefined): bo
 export function abasVisiveis(perms: readonly string[] | null | undefined): AbaApuracao[] {
   const ver = tem(perms, 'apuracao_view') || tem(perms, 'apuracao_config');
   const abas: AbaApuracao[] = [];
-  if (ver) abas.push('cobertura', 'debitos', 'creditos', 'conciliacao', 'sincronizacoes', 'ibs', 'configuracao');
+  if (ver) abas.push('cobertura', 'debitos', 'creditos', 'pagamentos', 'conciliacao', 'sincronizacoes', 'ibs', 'configuracao');
   if (tem(perms, 'apuracao_export')) abas.push('exportar');
   return abas;
 }
@@ -88,4 +89,51 @@ export function paValido(pa: string): boolean {
 export function rotuloCampo(c: string): string {
   const t = c.replace(/_/g, ' ').toLowerCase();
   return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** Cadastrar, trocar, remover e testar a credencial CBS: admin do workspace E "Configurar apuração" (o core confere). */
+export function podeAdministrarCredencial(perms: readonly string[] | null | undefined): boolean {
+  return tem(perms, 'admin') && tem(perms, 'apuracao_config');
+}
+
+export type EstadoEtapa = 'OK' | 'PENDENTE' | 'FALHA' | 'ATENCAO';
+export type EtapaConexao = 'modulo' | 'credencial' | 'autenticacao' | 'consulta' | 'sincronizacao';
+export interface Etapa { etapa: EtapaConexao; titulo: string; estado: EstadoEtapa; texto: string }
+
+/** Os cinco estados da integração CBS, nunca deduzidos um do outro: credencial preenchida não é autenticação
+ *  validada; autenticação validada não é consulta autorizada; consulta autorizada não é sincronização concluída. */
+export function etapasConexao(modulo: Pick<ModuloApuracao, 'habilitado' | 'credencial'> | null | undefined,
+  conexao: Pick<ConexaoCbs, 'consulta' | 'sincronizacao'> | null | undefined): Etapa[] {
+  const cred = modulo?.credencial;
+  const presente = !!cred?.presente;
+  const validacao = presente ? cred?.validacao ?? null : null;
+  const vencida = cred?.validade?.situacao === 'VENCIDA';
+  const cons = presente ? conexao?.consulta : undefined;
+  const sinc = presente ? conexao?.sincronizacao : undefined;
+  return [
+    { etapa: 'modulo', titulo: 'Módulo habilitado',
+      estado: modulo?.habilitado ? 'OK' : 'PENDENTE',
+      texto: modulo?.habilitado ? 'Habilitado neste workspace e ambiente.' : 'Desabilitado neste workspace e ambiente.' },
+    { etapa: 'credencial', titulo: 'Credencial cadastrada',
+      estado: !presente ? 'PENDENTE' : vencida ? 'FALHA' : cred?.validade?.situacao === 'VENCE_EM_BREVE' ? 'ATENCAO' : 'OK',
+      texto: !presente ? 'Nenhuma credencial cadastrada.'
+        : vencida ? 'Credencial cadastrada, mas a validade informada já venceu.'
+          : 'Credencial cadastrada (cifrada). Preencher os campos não valida a conexão.' },
+    { etapa: 'autenticacao', titulo: 'Autenticação validada',
+      estado: !validacao ? 'PENDENTE' : validacao.resultado === 'VALIDADA' ? 'OK' : 'FALHA',
+      texto: !presente ? 'Depende da credencial.'
+        : !validacao ? 'Ainda não testada com esta credencial. Use "Testar conexão".'
+          : validacao.resultado === 'VALIDADA' ? 'O órgão emitiu token para esta credencial.' : (validacao.mensagem || 'Autenticação recusada pelo órgão.') },
+    { etapa: 'consulta', titulo: 'Consulta autorizada',
+      estado: cons?.situacao === 'AUTORIZADA' ? 'OK' : cons?.situacao === 'RECUSADA' ? 'FALHA' : 'PENDENTE',
+      texto: !presente ? 'Depende da credencial.'
+        : cons?.situacao === 'AUTORIZADA' ? 'O órgão aceitou uma consulta desta credencial.'
+          : cons?.situacao === 'RECUSADA' ? (cons.mensagem || 'O órgão recusou a consulta (sem autorização ou escopo).')
+            : 'Só se confirma quando o órgão aceitar uma consulta real; autenticar não basta.' },
+    { etapa: 'sincronizacao', titulo: 'Sincronização concluída',
+      estado: sinc?.situacao === 'CONCLUIDA' ? 'OK' : 'PENDENTE',
+      texto: !presente ? 'Depende da credencial.'
+        : sinc?.situacao === 'CONCLUIDA' ? 'Ao menos um arquivo do órgão foi recebido e processado.'
+          : 'Nenhuma sincronização concluída com esta credencial. Salvar a credencial não sincroniza.' },
+  ];
 }

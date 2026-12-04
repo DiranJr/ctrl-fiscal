@@ -75,11 +75,8 @@ export const AbaConfiguracao: React.FC<AbaProps & { onConfig: (c: ConfigApuracao
       </ScreenSection>
 
       {config.modulos.filter((m) => m.ambiente === ambiente).map((m) => (
-        <CartaoModulo key={`${m.orgao}-${m.ambiente}`} modulo={m} editar={editar} ocupado={ocupado} raiz={config.cnpj_raiz}
-          salvar={(body) => aplicar(() => api.salvarModulo(companyId, m.orgao, m.ambiente, body), 'Módulo salvo.')}
-          salvarCredencial={(cid, seg, conf) => aplicar(() => api.salvarCredencial(companyId, m.ambiente,
-            { client_id: cid, client_secret: seg, confirmation_cnpj_raiz: conf }), 'Credencial gravada (cifrada; não é exibida de volta).')}
-          removerCredencial={() => aplicar(() => api.removerCredencial(companyId, m.ambiente), 'Credencial removida.')} />
+        <CartaoModulo key={`${m.orgao}-${m.ambiente}`} modulo={m} editar={editar} ocupado={ocupado}
+          salvar={(body) => aplicar(() => api.salvarModulo(companyId, m.orgao, m.ambiente, body), 'Módulo salvo.')} />
       ))}
 
       <ScreenSection title="Funções desabilitadas nesta versão" description="Dependem de contratos externos incompletos ou não autorizados.">
@@ -114,17 +111,12 @@ export const AbaConfiguracao: React.FC<AbaProps & { onConfig: (c: ConfigApuracao
 };
 
 const CartaoModulo: React.FC<{
-  modulo: ModuloApuracao; editar: boolean; ocupado: boolean; raiz: string;
+  modulo: ModuloApuracao; editar: boolean; ocupado: boolean;
   salvar: (b: { habilitado: boolean; consulta_automatica: boolean; terceiros_consomem: TerceirosConsomem; version: number }) => Promise<boolean>;
-  salvarCredencial: (cid: string, seg: string, conf: string) => Promise<boolean>;
-  removerCredencial: () => Promise<boolean>;
-}> = ({ modulo: m, editar, ocupado, raiz, salvar, salvarCredencial, removerCredencial }) => {
+}> = ({ modulo: m, editar, ocupado, salvar }) => {
   const [hab, setHab] = useState(m.habilitado);
   const [auto, setAuto] = useState(m.consulta_automatica);
   const [terc, setTerc] = useState<TerceirosConsomem>(m.terceiros_consomem);
-  const [cid, setCid] = useState('');
-  const [seg, setSeg] = useState('');
-  const [conf, setConf] = useState('');
   const sujo = hab !== m.habilitado || auto !== m.consulta_automatica || terc !== m.terceiros_consomem;
 
   return (
@@ -159,34 +151,17 @@ const CartaoModulo: React.FC<{
         )}
         {m.orgao === 'CBS' && m.credencial && (
           <div className="pf-stack" style={{ gap: '0.5rem', borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem' }}>
-            <strong style={{ fontSize: '0.875rem' }}>Credencial da RFB (só gravação)</strong>
-            {m.credencial.presente ? (
-              <LinhaRotulo rotulo="Cadastrada">
-                impressão <Mono>{m.credencial.impressao}</Mono> · {dataHora(m.credencial.atualizada_em)}
-              </LinhaRotulo>
-            ) : <p style={{ fontSize: '0.8125rem', margin: 0 }}>Nenhuma credencial cadastrada.</p>}
-            {editar && (
-              <>
-                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                  <Input label="client_id" value={cid} onChange={(e) => setCid(e.target.value)} autoComplete="off" maxLength={200} />
-                  <Input label="client_secret" type="password" value={seg} onChange={(e) => setSeg(e.target.value)} autoComplete="new-password" maxLength={500} />
-                  <Input label="Confirme a raiz do CNPJ" value={conf} onChange={(e) => setConf(e.target.value)} autoComplete="off" maxLength={10} />
-                </div>
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <Button size="sm" disabled={!cid || !seg || !confirmacaoRaizOk(conf, raiz)} isLoading={ocupado} onClick={async () => {
-                    if (await salvarCredencial(cid, seg, conf.replace(/[^0-9A-Za-z]/g, '').toUpperCase())) {
-                      setCid('');
-                      setSeg('');
-                      setConf('');
-                    }
-                  }}>{m.credencial.presente ? 'Trocar credencial' : 'Gravar credencial'}</Button>
-                  {m.credencial.presente && <Button size="sm" variant="outline" isLoading={ocupado} onClick={() => removerCredencial()}>Remover</Button>}
-                </div>
-                <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', margin: 0 }}>
-                  O segredo é cifrado no conector e nunca volta à tela, a logs ou a exportações. Só a impressão (hash curto) é mostrada.
-                </p>
-              </>
-            )}
+            <strong style={{ fontSize: '0.875rem' }}>Credencial da RFB</strong>
+            <LinhaRotulo rotulo="Situação">
+              {m.credencial.presente
+                ? <>Credencial cadastrada · impressão <Mono>{m.credencial.impressao}</Mono> · {m.credencial.validacao
+                  ? `${m.credencial.validacao.resultado === 'VALIDADA' ? 'autenticação validada' : 'autenticação recusada'} em ${dataHora(m.credencial.validacao.em)}`
+                  : 'autenticação ainda não testada'}</>
+                : 'Nenhuma credencial cadastrada'}
+            </LinhaRotulo>
+            <p style={{ fontSize: '0.8125rem', margin: 0 }}>
+              Cadastro, substituição, teste e remoção ficam em <strong>Configurações → Integrações fiscais → Apuração Assistida CBS</strong>.
+            </p>
           </div>
         )}
       </div>

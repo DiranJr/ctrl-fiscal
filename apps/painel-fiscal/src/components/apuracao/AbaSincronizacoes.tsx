@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Badge, Select, Table } from '@ctrl-fiscal/ui';
-import { ArquivoApuracao, Solicitacao } from '@ctrl-fiscal/api-client';
+import { ApiConsulta, ArquivoApuracao, Solicitacao } from '@ctrl-fiscal/api-client';
 import { ScreenSection } from '../screen/ScreenSection.js';
 import { Notice } from '../screen/Notice.js';
 import { AbaProps, dataHora, Mono, useCarga } from './comum.js';
 
 const PAGINA = 50;
+const NOME_API: Record<string, string> = { debitos: 'Débitos', creditos: 'Créditos', pagamentos: 'Pagamentos (simulação)', recolhimentos: 'Recolhimentos (simulação)' };
 
 /** Histórico completo das consultas CBS e dos arquivos brutos recebidos (consulta ou upload IBS), com sha256. */
 export const AbaSincronizacoes: React.FC<AbaProps> = ({ api, companyId, ambiente }) => {
@@ -13,7 +14,7 @@ export const AbaSincronizacoes: React.FC<AbaProps> = ({ api, companyId, ambiente
   const [pagS, setPagS] = useState(1);
   const [pagA, setPagA] = useState(1);
   const sols = useCarga('apuracao solicitações', () => api.listarSolicitacoes(companyId, {
-    ambiente, api: (tipo || undefined) as 'debitos' | 'creditos' | undefined, page: pagS, page_size: PAGINA,
+    ambiente, api: (tipo || undefined) as ApiConsulta | undefined, page: pagS, page_size: PAGINA,
   }), [api, companyId, ambiente, tipo, pagS]);
   const arqs = useCarga('apuracao arquivos', () => api.listarArquivos(companyId, { ambiente, page: pagA, page_size: PAGINA }),
     [api, companyId, ambiente, pagA]);
@@ -22,7 +23,8 @@ export const AbaSincronizacoes: React.FC<AbaProps> = ({ api, companyId, ambiente
     <div className="pf-stack">
       <ScreenSection title="Consultas CBS" actions={
         <Select aria-label="API" value={tipo} onChange={(e) => { setTipo(e.target.value); setPagS(1); }}
-          options={[{ value: '', label: 'Débitos e créditos' }, { value: 'debitos', label: 'Débitos' }, { value: 'creditos', label: 'Créditos' }]} />
+          options={[{ value: '', label: 'Todas as APIs' }, { value: 'debitos', label: 'Débitos' }, { value: 'creditos', label: 'Créditos' },
+            { value: 'pagamentos', label: 'Pagamentos (simulação)' }, { value: 'recolhimentos', label: 'Recolhimentos (simulação)' }]} />
       }>
         {sols.erro && <Notice variant="error" title="Erro">{sols.erro}</Notice>}
         <Table<Solicitacao>
@@ -37,7 +39,7 @@ export const AbaSincronizacoes: React.FC<AbaProps> = ({ api, companyId, ambiente
           emptyMessage="Nenhuma consulta neste ambiente."
           columns={[
             { key: 'created_at', header: 'Pedida em', render: (s) => dataHora(s.created_at) },
-            { key: 'api', header: 'API', render: (s) => (s.api === 'debitos' ? 'Débitos' : 'Créditos') },
+            { key: 'api', header: 'API', render: (s) => NOME_API[s.api] || s.api },
             { key: 'origem', header: 'Origem', render: (s) => (s.origem === 'AUTOMATICA' ? 'Automática' : 'Manual') },
             { key: 'status', header: 'Situação', render: (s) => (
               <>{s.status_nome}{s.simulado ? <> <Badge status="WARNING" customLabel="simulado" size="sm" /></> : null}</>) },

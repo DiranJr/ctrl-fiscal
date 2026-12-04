@@ -16,6 +16,7 @@ import { WorkspaceReadiness } from '../components/workspace/WorkspaceReadiness.j
 import { ServiceProfilesSection } from '../components/workspace/ServiceProfilesSection.js';
 import { CertificateHistory } from '../components/workspace/CertificateHistory.js';
 import { ProviderFromDocuments } from '../components/workspace/ProviderFromDocuments.js';
+import { IntegracaoCbsSection } from '../components/apuracao/IntegracaoCbsSection.js';
 
 /** Rótulos das permissões separadas por operação (o servidor confere cada uma; a tela só exibe). */
 const PERMISSION_LABEL: Record<string, string> = {
@@ -617,6 +618,11 @@ export const SettingsPage: React.FC = () => {
       </ScreenSection>
 
       <ServiceProfilesSection />
+
+      {/* Integrações fiscais: credencial da Apuração Assistida CBS (só com permissão da apuração e backend real) */}
+      {clients.apuracao && (currentCompany?.permissions || []).some((p) => p === 'apuracao_config' || p === 'apuracao_view') && (
+        <IntegracaoCbsSection key={currentCompany?.id} />
+      )}
 
       {/* Permissões do usuário */}
       <ScreenSection title="Permissões concedidas ao usuário">

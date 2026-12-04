@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Badge, Drawer, Input, Select, Table } from '@ctrl-fiscal/ui';
-import { ApiCbs, RegistroCbs, VersaoRegistro } from '@ctrl-fiscal/api-client';
+import { ApiCbs, RegistroCbs, RegistroDetalhe, VersaoRegistro } from '@ctrl-fiscal/api-client';
 import { ScreenSection, InfoTile } from '../screen/ScreenSection.js';
 import { Notice } from '../screen/Notice.js';
 import { AbaProps, dataHora, LinhaRotulo, Mono, useCarga, Valor } from './comum.js';
@@ -16,6 +16,7 @@ export const AbaRegistros: React.FC<AbaProps & { tipo: ApiCbs }> = ({ api, compa
   const [pagina, setPagina] = useState(1);
   const [aberto, setAberto] = useState<RegistroCbs | null>(null);
   const [versoes, setVersoes] = useState<VersaoRegistro[] | null>(null);
+  const [detalhe, setDetalhe] = useState<RegistroDetalhe | null | 'erro'>(null);
   const { dados, erro, carregando } = useCarga(`apuracao ${tipo}`, () => api.listarRegistros(companyId, {
     api: tipo, ambiente, pa: pa || undefined, situacao: situacao || undefined, chave: chave.trim() || undefined, page: pagina, page_size: PAGINA,
   }), [api, companyId, ambiente, tipo, pa, situacao, chave, pagina]);
@@ -24,12 +25,12 @@ export const AbaRegistros: React.FC<AbaProps & { tipo: ApiCbs }> = ({ api, compa
   const abrir = async (r: RegistroCbs) => {
     setAberto(r);
     setVersoes(null);
-    try {
-      setVersoes((await api.versoesRegistro(companyId, r.id)).versoes);
-    } catch {
-      setVersoes([]);
-    }
+    setDetalhe(null);
+    const [v, d] = await Promise.allSettled([api.versoesRegistro(companyId, r.id), api.registroDetalhe(companyId, r.id)]);
+    setVersoes(v.status === 'fulfilled' ? v.value.versoes : []);
+    setDetalhe(d.status === 'fulfilled' ? d.value : 'erro');
   };
+  const det = detalhe && detalhe !== 'erro' ? detalhe : null;
 
   const campos = dados?.items[0] ? Object.keys(dados.items[0].valores) : Object.keys(dados?.totais.valores || {});
   const principais = campos.filter((c) => ['apurado', 'saldo', 'extinto', 'apropriado', 'utilizado'].includes(c)).slice(0, 3);
@@ -92,9 +93,49 @@ export const AbaRegistros: React.FC<AbaProps & { tipo: ApiCbs }> = ({ api, compa
             <LinhaRotulo rotulo="Emissão">{dataHora(aberto.emissao)}</LinhaRotulo>
             <LinhaRotulo rotulo="Atualização no órgão">{dataHora(aberto.atualizacao)}</LinhaRotulo>
             <LinhaRotulo rotulo="Situação">{aberto.situacao}</LinhaRotulo>
+            <h3 style={{ fontSize: '0.9375rem', margin: '0.5rem 0 0' }}>
+              {tipo === 'debitos' ? 'Valores oficiais do débito' : 'Valores oficiais do crédito'}
+            </h3>
+            <p className="pf-help" style={{ margin: 0 }}>
+              {tipo === 'debitos'
+                ? 'Extinto e saldo devedor vêm só deste registro do órgão. Guia gerada ou pagamento arrecadado não extinguem o débito por conta própria.'
+                : 'A apropriar, apropriado e utilizado vêm só deste registro do órgão. Nota de compra no CTRL não libera crédito.'}
+            </p>
             {Object.entries(aberto.valores).map(([c, v]) => (
               <LinhaRotulo key={c} rotulo={rotuloCampo(c)}><Valor v={v} zeroPorRegra={aberto.zeros_por_regra.includes(c)} /></LinhaRotulo>
             ))}
+            <h3 style={{ fontSize: '0.9375rem', margin: '0.5rem 0 0' }}>Documento de origem no CTRL</h3>
+            {detalhe === null ? <p>Carregando…</p> : detalhe === 'erro' ? <p>Detalhe indisponível.</p> : det?.documento_ctrl ? (
+              <>
+                <LinhaRotulo rotulo="Número">{det.documento_ctrl.numero || '—'}</LinhaRotulo>
+                <LinhaRotulo rotulo="Situação no CTRL">{det.documento_ctrl.status}</LinhaRotulo>
+                <LinhaRotulo rotulo="Competência">{det.documento_ctrl.competencia || '—'}</LinhaRotulo>
+                <LinhaRotulo rotulo="CBS destacada na nota"><Valor v={det.documento_ctrl.vcbs} /></LinhaRotulo>
+              </>
+            ) : <p style={{ fontSize: '0.8125rem', margin: 0 }}>{det?.documento_ctrl_motivo}</p>}
+            {det && (
+              <>
+                <h3 style={{ fontSize: '0.9375rem', margin: '0.5rem 0 0' }}>
+                  {tipo === 'debitos' ? 'RAD recebidos vinculados à operação' : 'RAD recolhidos como adquirente (fornecedor)'}
+                </h3>
+                {det.rad_vinculados.length === 0 ? <p style={{ fontSize: '0.8125rem', margin: 0 }}>Nenhum RAD carregado com a chave deste documento.</p> : (
+                  <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.8125rem' }}>
+                    {det.rad_vinculados.map((p) => (
+                      <li key={p.id} style={{ marginBottom: '0.35rem' }}>
+                        DARF <Mono>{p.numero_darf}</Mono> · item {p.sequencial} · arrecadado em {p.data_arrecadacao}
+                        {p.ni_fornecedor ? <> · fornecedor <Mono>{p.ni_fornecedor}</Mono></> : null} · total <Valor v={p.total} />
+                        {p.situacao !== 'ATUAL' ? ` · ${p.situacao.toLowerCase()}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="pf-help" style={{ margin: 0 }}>{det.rad_vinculados_nota}</p>
+                <details style={{ fontSize: '0.8125rem' }}>
+                  <summary>Não informado pelo contrato ({det.nao_informado.length})</summary>
+                  <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem' }}>{det.nao_informado.map((t) => <li key={t}>{t}</li>)}</ul>
+                </details>
+              </>
+            )}
             <h3 style={{ fontSize: '0.9375rem', margin: '0.5rem 0 0' }}>Versões recebidas</h3>
             {versoes === null ? <p>Carregando…</p> : versoes.length === 0 ? <p>Sem histórico disponível.</p> : (
               <ol style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.8125rem' }}>
