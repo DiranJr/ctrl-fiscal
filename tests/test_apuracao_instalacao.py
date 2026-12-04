@@ -89,6 +89,40 @@ def test_scripts_oficiais_empacotam_e_implantam_o_conector():
     assert "--nova-chave-apuracao" in gerar and "credencial_envelope IS NOT NULL" in gerar  # não troca chave em uso
 
 
+def _bash() -> str | None:
+    import shutil
+    import sys
+
+    if sys.platform == "win32":  # o bash.exe do System32 é o WSL: usa o do Git for Windows, se houver
+        git = shutil.which("git")
+        cands = [p / "bin" / "bash.exe" for p in Path(git).resolve().parents] if git else []  # cmd/ ou mingw64/bin/
+        cands.append(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe")
+        return next((str(c) for c in cands if c.exists()), None)
+    return shutil.which("bash")
+
+
+def test_instalador_aceita_todos_os_arquivos_do_pacote_e_recusa_segredos():
+    """O instalar-arquivos.sh recusa caminhos de segredo: todo arquivo empacotado precisa passar na MESMA função
+    (ensaio de 04/12: o gerar-segredos.sh novo no pacote era recusado e nada era instalado)."""
+    import subprocess
+
+    bash = _bash()
+    if bash is None:
+        pytest.skip("bash indisponível")
+    lista = re.search(r"^ARQUIVOS=\((.*?)^\)", _ler("deploy/empacotar-arquivos.sh"), re.M | re.S).group(1).split()
+    assert "deploy/gerar-segredos.sh" in lista and "deploy/apuracao-cofre.sh" in lista
+    funcao = re.search(r"^caminho_permitido\(\) \{.*?^\}", _ler("deploy/instalar-arquivos.sh"), re.M | re.S).group(0)
+    script = funcao + '\nwhile read -r f; do if caminho_permitido "$f"; then echo "ACEITO $f"; else echo "RECUSADO $f"; fi; done\n'
+    recusar = ["segredos/apuracao_cofre_chaves.txt", "deploy/segredos.txt", "deploy/secret.pem", ".env",
+               "deploy/.env.bak", "deploy/../.env", "/etc/passwd", "deploy/gerar-segredos.sh.bak", "outro/arquivo"]
+    # bytes, não texto: no Windows o modo texto trocaria \n por \r\n na entrada do bash
+    r = subprocess.run([bash, "-c", script], input=("\n".join(lista + recusar) + "\n").encode(), capture_output=True,
+                       check=True)
+    res = {f: acao for acao, f in (linha.split(" ", 1) for linha in r.stdout.decode().splitlines())}
+    assert {f for f in lista if res[f] != "ACEITO"} == set()
+    assert {f for f in recusar if res[f] != "RECUSADO"} == set()
+
+
 # ------------------------------------------------------------------------------------------- conector: chave atual
 def test_chave_atual_padrao_e_a_primeira_do_arquivo(monkeypatch):
     import base64

@@ -43,7 +43,9 @@ cd "$PKG"
 caminho_permitido() {
   local f="$1" b
   b="$(basename "$f")"
-  [[ "$f" != *..* && "$f" != /* && "$b" != .env* && "$f" != *segredo* && "$f" != *secret* ]] || return 1
+  [[ "$f" != *..* && "$f" != /* && "$b" != .env* ]] || return 1
+  # Arquivo de segredo nunca. Única exceção: o script que GERA os segredos (código, não dado; nunca os lê).
+  if [[ "$f" == *segredo* || "$f" == *secret* ]]; then [[ "$f" == deploy/gerar-segredos.sh ]] || return 1; fi
   [[ "$f" =~ ^deploy/[A-Za-z0-9._/-]+$ || "$f" == compose.yaml || "$f" == LICENSE || "$f" == README.md ]]
 }
 
