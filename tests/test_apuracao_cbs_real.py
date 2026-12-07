@@ -463,3 +463,72 @@ def test_host_de_download_fora_da_lista_espera_a_inclusao_dentro_das_48h(apr):
             break
     assert sol["status"] == "CONCLUIDA" and apr["gov"].chamadas["solicitar"] == 1
     assert len(_req(rfb, rfb.host_arquivos)) == 1
+
+
+@pytest.mark.parametrize("falha, codigo", [("tls", "TLS_NAO_CONFIAVEL"), ("proxy", "SAIDA_RECUSOU")])
+def test_certificado_nao_validado_e_proxy_recusando_sao_nada_enviado(relogio, falha, codigo):
+    """Diagnóstico separado de "sem rota": cadeia TLS não confiável (a verificação nunca é desligada) ou proxy de saída
+    recusando o destino. Nos dois casos nada chegou ao órgão: teste e solicitação viram NAO_ENVIADO (cota intacta)."""
+    import ssl
+
+    import httpx
+
+    def h(req: httpx.Request) -> httpx.Response:
+        if falha == "proxy":
+            raise httpx.ProxyError("403 Forbidden", request=req)
+        try:
+            raise ssl.SSLCertVerificationError(1, "certificate verify failed: unable to get local issuer certificate")
+        except ssl.SSLCertVerificationError as e:
+            raise httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED]", request=req) from e
+
+    cli = TestClient(create_app(_settings(**PROD), clock=relogio, transporte_rfb=httpx.MockTransport(h)))
+    r = cli.post("/internal/v1/cbs/autenticacao/testar", headers=CORE, json=_corpo(cli))
+    assert r.status_code == 502 and r.json()["errors"][0]["code"] == codigo, r.text  # teste: não realizado
+    assert "api.receitafederal.gov.br" in r.text and "CERTIFICATE_VERIFY_FAILED" not in r.text
+    r = cli.post("/internal/v1/cbs/solicitacoes", headers=WORKER, json=_corpo(cli, api="debitos"))
+    assert r.status_code == 503 and r.json()["code"] == "NAO_ENVIADO" and r.json()["errors"][0]["code"] == codigo
+
+
+def test_certificado_nao_validado_chega_a_tela_e_a_sincronizacao(ap):
+    """Do conector à tela: o "Testar conexão" mostra TLS_NAO_CONFIAVEL com o host (não o genérico), a validação anterior
+    não muda; a consulta termina NAO_ENVIADA com o mesmo motivo e devolve a cota."""
+    import os
+    import ssl
+
+    import httpx
+    from ctrl_fiscal.clients import ApuracaoClient
+    from test_apuracao import K_CORE, K_WORKER, _ativar_real, _consultar, _credencial, _estado, _habilitar, _rodar, _vinculo, P
+    from apuracao_conector.settings import ESCOPOS_CORE, ESCOPOS_WORKER, ConectorSettings
+
+    def h(req: httpx.Request) -> httpx.Response:
+        try:
+            raise ssl.SSLCertVerificationError(1, "certificate verify failed: self-signed certificate in chain")
+        except ssl.SSLCertVerificationError as e:
+            raise httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED]", request=req) from e
+
+    st = ap["stack"]
+    app = create_app(ConectorSettings(
+        chaves_cofre={"k1": os.urandom(32)}, chave_atual="k1", app_env="test", simulado_habilitado=True,
+        internal_clients={"core-api": (K_CORE, set(ESCOPOS_CORE)), "fiscal-worker": (K_WORKER, set(ESCOPOS_WORKER))},
+        **PROD), clock=st.clock, transporte_rfb=httpx.MockTransport(h))
+    st.core_app.state.ctx.apuracao_http = TestClient(app)
+    _habilitar(ap, amb="production")
+    _vinculo(ap, "production")
+    _credencial(ap, "production")
+    assert _ativar_real(ap).status_code == 200
+    t = st.core.post(f"{P}/companies/{ap['a']}/apuracao/modulos/CBS/production/credencial/testar", headers=ap["ha"])
+    assert t.status_code == 503 and t.json()["code"] == "TLS_NAO_CONFIAVEL", t.text
+    assert "api.receitafederal.gov.br" in t.json()["detail"] and "nada foi enviado" in t.json()["detail"]
+    assert "CERTIFICATE_VERIFY_FAILED" not in t.text
+    assert _consultar(ap, amb="production").status_code == 202
+
+    def worker(wid: str = "w1"):  # noqa: ANN202
+        w = st.worker(wid)
+        w.apuracao = ApuracaoClient(TestClient(app), K_WORKER)
+        return w
+
+    _rodar({**ap, "worker": worker}, vezes=2)
+    e = _estado(ap, "production")
+    sol = e["ultimas_solicitacoes"][0]
+    assert sol["status"] == "NAO_ENVIADA" and "Certificado apresentado por api.receitafederal.gov.br" in sol["mensagem"]
+    assert e["cota"]["usadas"]["debitos"] == 0

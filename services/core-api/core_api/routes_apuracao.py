@@ -501,6 +501,10 @@ def _http_do_orgao(d: dict) -> int | None:
     return None
 
 
+# Falhas de rede do conector real com diagnóstico próprio (nada chegou ao órgão): mostradas como vieram.
+DIAGNOSTICOS_SEM_ENVIO = ("TLS_NAO_CONFIAVEL", "SAIDA_RECUSOU")
+
+
 @router.post("/companies/{company_id}/apuracao/modulos/{orgao}/{ambiente}/credencial/testar", responses=ERRS,
              summary="Testar conexão (ação explícita): o conector obtém ou reaproveita o token NO SERVIDOR. Não consulta "
                      "débitos nem créditos, não consome a cota e não devolve token.")
@@ -559,6 +563,7 @@ def testar_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal[
                                                        "Recarregue e teste de novo.")
     detalhes = {"orgao": orgao, "ambiente": ambiente, "impressao": impressao, "resultado": resultado or "SEM_RESULTADO",
                 "http_conector": r.status_code, "http_orgao": http_orgao, "codigo": codigo or d.get("code"),
+                "codigo_detalhe": str(erro.get("code"))[:60] if erro.get("code") else None,
                 "token_reaproveitado": bool(d.get("token_reaproveitado")), "token_obtido_em": d.get("token_obtido_em"),
                 "simulado": bool(d.get("simulado"))}
     if resultado is not None:
@@ -582,6 +587,8 @@ def testar_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal[
         if r.status_code == 422:
             raise ProblemError(409, "CREDENCIAL_INVALIDA", "A credencial cifrada não abre para este workspace, órgão, "
                                                            "ambiente e raiz: cadastre de novo.")
+        if erro.get("code") in DIAGNOSTICOS_SEM_ENVIO:  # mensagem do próprio conector: só o host, nada sensível
+            raise ProblemError(503, str(erro["code"]), str(erro.get("message") or "Nada foi enviado.")[:300])
         raise ProblemError(503, "ORGAO_INDISPONIVEL", "O órgão ou o conector não responderam como esperado. Nada foi "
                                                       "concluído; o resultado anterior foi mantido.")
     return {"resultado": resultado, "mensagem": mensagem, "codigo": codigo, "em": now,

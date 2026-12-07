@@ -19,6 +19,7 @@ Garantias deste módulo:
 from __future__ import annotations
 
 import logging
+import ssl
 from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
@@ -52,6 +53,23 @@ def host_na_lista(host: str, padroes: tuple[str, ...]) -> bool:
         elif h == p:
             return True
     return False
+
+
+def _sem_conexao(exc: BaseException, host: str, codigo: str, mensagem: str) -> tuple[str, str]:
+    """Falha ANTES do envio: separa certificado não validado (TLS) e recusa do proxy de saída da simples falta de rota
+    ou DNS, para o diagnóstico na tela. Nunca inclui URL, cabeçalhos ou o texto da exceção."""
+    e: BaseException | None = exc
+    for _ in range(10):
+        if e is None:
+            break
+        if isinstance(e, ssl.SSLCertVerificationError):
+            return "TLS_NAO_CONFIAVEL", (f"Certificado apresentado por {host} não validado (cadeia não confiável ou "
+                                         "nome divergente): nada foi enviado. A verificação TLS nunca é desligada.")
+        e = e.__cause__ or e.__context__
+    if isinstance(exc, httpx.ProxyError):
+        return "SAIDA_RECUSOU", (f"O proxy de saída (apuracao-saida) recusou ou não alcançou {host}: nada foi "
+                                 "enviado. Confira a lista de hosts e os logs do apuracao-saida.")
+    return codigo, mensagem
 
 
 def _erro_do_corpo(r: httpx.Response) -> tuple[str, str]:
@@ -118,9 +136,9 @@ class ProvedorCbsReal:
             r = self._api.post(contrato.TOKEN_URL, data={"grant_type": "client_credentials"},
                                auth=httpx.BasicAuth(cred.client_id, cred.client_secret),
                                headers={"Accept": "application/json"})
-        except FALHA_ANTES_DE_ENVIAR:
-            raise NaoEnviado("RECEITA_INALCANCAVEL", "Sem conexão com a Receita Federal (saída de rede ou DNS): o "
-                                                     "token não foi pedido.") from None
+        except FALHA_ANTES_DE_ENVIAR as exc:
+            raise NaoEnviado(*_sem_conexao(exc, contrato.HOST_API, "RECEITA_INALCANCAVEL", "Sem conexão com a Receita "
+                                           "Federal (saída de rede ou DNS): o token não foi pedido.")) from None
         except httpx.HTTPError:
             raise ErroOrgao(504, "TOKEN_SEM_RESPOSTA", "O serviço de token não respondeu a tempo.") from None
         if r.status_code != 200:
@@ -140,8 +158,9 @@ class ProvedorCbsReal:
     def _get(self, url: str, token: str, oque: str) -> httpx.Response:
         try:
             return self._api.get(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
-        except FALHA_ANTES_DE_ENVIAR:
-            raise ErroOrgao(503, "RECEITA_INALCANCAVEL", f"Sem conexão com a Receita Federal ({oque}).") from None
+        except FALHA_ANTES_DE_ENVIAR as exc:
+            raise ErroOrgao(503, *_sem_conexao(exc, contrato.HOST_API, "RECEITA_INALCANCAVEL",
+                                               f"Sem conexão com a Receita Federal ({oque}).")) from None
         except httpx.HTTPError:
             raise ErroOrgao(504, "RECEITA_SEM_RESPOSTA", f"A Receita Federal não respondeu a tempo ({oque}).") from None
 
@@ -165,9 +184,9 @@ class ProvedorCbsReal:
             try:
                 r = self._api.post(url, json=contrato.CORPO_SOLICITACAO,
                                    headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
-            except FALHA_ANTES_DE_ENVIAR:
-                raise NaoEnviado("RECEITA_INALCANCAVEL", "Sem conexão com a Receita Federal: a solicitação não foi "
-                                                         "enviada.") from None
+            except FALHA_ANTES_DE_ENVIAR as exc:
+                raise NaoEnviado(*_sem_conexao(exc, contrato.HOST_API, "RECEITA_INALCANCAVEL", "Sem conexão com a "
+                                               "Receita Federal: a solicitação não foi enviada.")) from None
             except httpx.HTTPError:
                 raise ResultadoIncerto("sem resposta depois do envio") from None
             if r.status_code in (200, 201):
@@ -279,8 +298,9 @@ class ProvedorCbsReal:
                     if total > LIMITE_ARQUIVO_BYTES:
                         raise ErroOrgao(502, "ARQUIVO_GRANDE_DEMAIS", "Arquivo de retorno acima de 32 MiB.")
                     partes.append(parte)
-        except FALHA_ANTES_DE_ENVIAR:
-            raise ErroOrgao(503, "ARMAZENAMENTO_INALCANCAVEL", "Sem conexão com o armazenamento do arquivo.") from None
+        except FALHA_ANTES_DE_ENVIAR as exc:
+            raise ErroOrgao(503, *_sem_conexao(exc, u.hostname, "ARMAZENAMENTO_INALCANCAVEL",
+                                               "Sem conexão com o armazenamento do arquivo.")) from None
         except httpx.HTTPError:
             raise ErroOrgao(504, "ARMAZENAMENTO_SEM_RESPOSTA", "O armazenamento não respondeu a tempo.") from None
         return b"".join(partes)
