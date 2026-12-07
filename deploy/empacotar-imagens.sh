@@ -9,7 +9,8 @@
 #
 # Saída (padrão: ./pacotes/, ignorada pelo Git):
 #   ctrlfiscal-imagens-<VERSAO>.tar.gz   docker save de ctrlfiscal/{core-api,fiscal-api,fiscal-worker,nfse-api,
-#                                        web,painel-fiscal,apuracao-conector}:<VERSAO> + imagens base fixadas por digest
+#                                        web,painel-fiscal,apuracao-conector,apuracao-saida}:<VERSAO> + imagens base
+#                                        fixadas por digest (apuracao-saida: mesma base do conector, camadas comuns)
 #                                        (mysql:8.4 e nginxinc/nginx-unprivileged:1.28-alpine)
 #   ctrlfiscal-imagens-<VERSAO>.txt      manifesto: commit, data, plataforma, id/rótulos de cada imagem
 #   ctrlfiscal-imagens-<VERSAO>.LICENSE.txt  licença MIT do código do CTRL Fiscal (cópia do LICENSE da raiz)

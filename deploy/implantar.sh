@@ -83,6 +83,9 @@ done
 [[ "$(env_valor ALLOW_INSECURE_DEV_COOKIE false)" == "false" ]] || morrer "ALLOW_INSECURE_DEV_COOKIE precisa ser false"
 # A sobreposição de produção já fixa o valor em false; a recusa explícita evita a impressão de que ele valeria.
 [[ "$(env_valor APURACAO_SIMULADO_ENABLED false)" == "false" ]] || morrer "APURACAO_SIMULADO_ENABLED precisa ser false em produção (governo simulado só em teste)"
+# Conexão real da apuração: só vazio ou "production" (o conector também recusa iniciar com outro valor).
+APURACAO_REAL="$(env_valor APURACAO_CBS_REAL_AMBIENTES "")"
+[[ -z "$APURACAO_REAL" || "$APURACAO_REAL" == "production" ]] || morrer "APURACAO_CBS_REAL_AMBIENTES aceita só vazio ou production (valor atual: $APURACAO_REAL)"
 
 # ---------------------------------------------------------------------------------------------- registro
 # Antes de qualquer ação: o que está instalado AGORA (ID de cada imagem em execução, revisões dos bancos, VERSAO*
@@ -142,8 +145,9 @@ Plano de implantação do CTRL Fiscal (projeto Compose: $PROJETO)
   registro     : $REGISTRO_ANTES
                  (rollback por serviço: deploy/rollback.sh --registro $(basename "$REGISTRO_ANTES"))
   por serviço  : $(POR_SERVICO="$(grep -E '^VERSAO_[A-Z_]+=' "$ENV_FILE" | tr '\n' ' ' || true)"; [[ -n "$POR_SERVICO" ]] && echo "$POR_SERVICO(serão REMOVIDAS: todos vão para $VERSAO_NOVA)" || echo 'nenhuma VERSAO_<SERVIÇO> no .env')
-  apuração     : conector ctrlfiscal/apuracao-conector:$VERSAO_NOVA só na rede interna; real bloqueado em código;
-                 sem governo simulado; ninguém recebe permissão apuracao_* (concessão manual do SUPER_ADMIN)
+  apuração     : conector ctrlfiscal/apuracao-conector:$VERSAO_NOVA só em redes internas; sem governo simulado;
+                 saída só pelo apuracao-saida (hosts da Receita); conexão real na instalação: $([[ -n "$APURACAO_REAL" ]] && echo "PERMITIDA em $APURACAO_REAL (vale só nos workspaces que a ativarem)" || echo 'DESLIGADA')
+                 ninguém recebe permissão apuracao_* (concessão manual do SUPER_ADMIN); workspaces nascem desativados
   calculadora  : $([[ "$(env_valor RTC_CALCULATOR_ENABLED false)" == "true" ]] && echo "LIGADA: ctrlfiscal/rtc-calculator:$VERSAO_NOVA verificada antes de qualquer mudança" || echo 'desligada (para ligar depois: deploy/rtc.sh habilitar)')
 -------------------------------------------------------------------------------
 PLANO
@@ -223,7 +227,7 @@ if ! dc up -d --no-build; then
   # O Compose desiste quando uma dependência não fica saudável no prazo dele (partida lenta com pouca CPU) e deixa
   # os dependentes em "Created". Espera a saúde das APIs com o prazo deste script e repete o "up" uma vez.
   aviso "docker compose up não concluiu; aguardando a saúde das APIs e repetindo uma vez"
-  for s in core-api fiscal-api nfse-api apuracao-conector; do esperar_saudavel "${PROJETO}-${s}-1" 240 || true; done
+  for s in core-api fiscal-api nfse-api apuracao-conector apuracao-saida; do esperar_saudavel "${PROJETO}-${s}-1" 240 || true; done
   dc up -d --no-build || { erro "docker compose up falhou de novo"; falhou=1; }
 fi
 if ! perfil_ativo; then
@@ -233,7 +237,7 @@ fi
 
 # ---------------------------------------------------------------------------------------------- saúde
 msg "verificando saúde"
-servicos=(core-api fiscal-api nfse-api web painel-fiscal gateway apuracao-conector)
+servicos=(core-api fiscal-api nfse-api web painel-fiscal gateway apuracao-conector apuracao-saida)
 perfil_ativo && servicos+=(fiscal-worker)
 for s in "${servicos[@]}"; do
   esperar_saudavel "${PROJETO}-${s}-1" 240 || falhou=1

@@ -21,6 +21,7 @@ from test_apuracao import (  # noqa: F401  (fixtures)
     P,
     SEGREDO,
     _cfg,
+    _ativar_real,
     _credencial,
     _mod,
     _pronto,
@@ -45,7 +46,10 @@ def test_compose_inclui_o_conector_isolado_e_sem_dependentes():
     c = _yaml("compose.yaml")
     svc = c["services"]["apuracao-conector"]
     assert svc["image"].startswith("ctrlfiscal/apuracao-conector:")
-    assert svc["networks"] == ["backend"] and c["networks"]["backend"]["internal"] is True  # sem saída para a internet
+    assert svc["networks"] == ["backend", "apuracao-interna"]  # só redes internas: sem rota para a internet
+    assert all(c["networks"][n]["internal"] is True for n in svc["networks"])
+    assert svc["environment"]["APURACAO_SAIDA_URL"] == "http://apuracao-saida:3128"
+    assert svc["environment"]["APURACAO_CBS_REAL_AMBIENTES"] == "${APURACAO_CBS_REAL_AMBIENTES:-}"  # padrão: desligada
     assert "ports" not in svc and svc["read_only"] is True and svc["cap_drop"] == ["ALL"]
     assert svc["environment"]["APURACAO_SIMULADO_ENABLED"] == "${APURACAO_SIMULADO_ENABLED:-false}"
     assert set(svc["secrets"]) == set(SEGREDOS_APURACAO)
@@ -60,6 +64,33 @@ def test_compose_inclui_o_conector_isolado_e_sem_dependentes():
     # O healthcheck vem da imagem: /ready falha sem chave no cofre.
     assert "/ready" in _ler("services/apuracao-conector/Dockerfile").split("HEALTHCHECK", 1)[1]
     assert not (RAIZ_REPO / "deploy/compose.apuracao.yaml").exists()  # a sobreposição opcional deixou de existir
+
+
+def test_saida_da_apuracao_e_o_unico_caminho_para_a_receita():
+    c = _yaml("compose.yaml")
+    svc = c["services"]["apuracao-saida"]
+    assert svc["image"].startswith("ctrlfiscal/apuracao-saida:")
+    assert svc["build"]["dockerfile"] == "apuracao-conector/Dockerfile"
+    assert svc["command"] == ["python", "-m", "apuracao_conector.saida"]
+    assert svc["networks"] == ["apuracao-interna", "egress-apuracao"]
+    assert "ports" not in svc and "secrets" not in svc and svc["read_only"] is True and svc["cap_drop"] == ["ALL"]
+    assert "/saude" in " ".join(svc["healthcheck"]["test"])
+    hosts = svc["environment"]["APURACAO_SAIDA_HOSTS"]
+    assert hosts.startswith("api.receitafederal.gov.br,${APURACAO_CBS_HOSTS_DOWNLOAD:-")
+    assert c["networks"]["apuracao-interna"]["internal"] is True
+    assert c["networks"]["egress-apuracao"].get("internal") is not True
+    na_rede = {r: sorted(n for n, s in c["services"].items() if r in (s.get("networks") or [])) for r in
+               ("apuracao-interna", "egress-apuracao")}
+    assert na_rede == {"apuracao-interna": ["apuracao-conector", "apuracao-saida"], "egress-apuracao": ["apuracao-saida"]}
+    for nome, s in c["services"].items():
+        assert "apuracao-saida" not in (s.get("depends_on") or {}), nome
+    prod = _yaml("deploy/compose.prod.yaml")["services"]["apuracao-saida"]
+    assert "${VERSAO_APURACAO_SAIDA:-${VERSAO" in prod["image"] and prod["deploy"]["resources"]["limits"]["memory"] == "64m"
+    assert re.search(r"^SERVICOS_IMAGEM=\([^)]*\bapuracao-saida\b", _ler("deploy/comum.sh"), re.M)
+    impl = _ler("deploy/implantar.sh")
+    assert re.search(r"servicos=\([^)]*apuracao-saida", impl) and "APURACAO_CBS_REAL_AMBIENTES aceita só" in impl
+    env = _ler("deploy/env.producao.exemplo")
+    assert re.search(r"^APURACAO_CBS_REAL_AMBIENTES=$", env, re.M)  # instalação nasce sem conexão real
 
 
 def test_producao_nunca_liga_o_governo_simulado_e_versiona_o_conector():
@@ -353,7 +384,14 @@ def test_real_bloqueado_nao_testa_mas_guarda_a_credencial(ap, ambiente):
     st, gov = ap["stack"], ap["gov"]
     m = _mod(_credencial(ap, ambiente), "CBS", ambiente)
     assert m["credencial"]["presente"] is True
-    assert any(b["code"] == "CONTRATO_NAO_CONFIRMADO" and b["escopo"] == "orgao" for b in m["bloqueios"])
+    assert any(b["code"] == "CONEXAO_REAL_DESATIVADA" and b["escopo"] == "workspace" for b in m["bloqueios"])
+    t = st.core.post(f"{P}/companies/{ap['a']}/apuracao/modulos/CBS/{ambiente}/credencial/testar", headers=ap["ha"])
+    assert t.status_code == 409 and t.json()["code"] == "CONEXAO_REAL_DESATIVADA"
+    assert _ativar_real(ap, ambiente).status_code == 200
+    m = _mod(_cfg(ap), "CBS", ambiente)
+    esperado = ("CONTRATO_NAO_CONFIRMADO", "orgao") if ambiente == "restricted" else \
+        ("REAL_DESLIGADO_NA_INSTALACAO", "instalacao")
+    assert any((b["code"], b["escopo"]) == esperado for b in m["bloqueios"])
     t = st.core.post(f"{P}/companies/{ap['a']}/apuracao/modulos/CBS/{ambiente}/credencial/testar", headers=ap["ha"])
     assert t.status_code == 409 and t.json()["code"] == "TESTE_BLOQUEADO" and t.json()["errors"]
     assert gov.chamadas["token"] == 0 and gov.chamadas["solicitar"] == 0

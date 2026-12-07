@@ -223,9 +223,15 @@ services:
   # Conector da apuração assistida (CBS/RFB e IBS/CGIBS). Sem banco e sem estado próprio: o cofre é o arquivo
   # apuracao_cofre_chaves (chaves AES-256-GCM, "kid:base64"; a PRIMEIRA listada cifra, todas decifram) e os
   # envelopes ficam em ctrl_core.apuracao_modulos (entram no backup do banco; a chave NÃO entra: guarde-a como a
-  # nfse_vault_key). Só a rede interna "backend": sem saída para a internet. Os provedores REAIS estão bloqueados em
-  # código nesta versão; o governo SIMULADO só existe fora de produção (APP_ENV=production recusa iniciar com ele).
-  # Ninguém depende dele para subir: credencial ausente, cofre sem chave ou órgão indisponível não derrubam nada.
+  # nfse_vault_key). Só redes INTERNAS (backend e apuracao-interna): sem rota para a internet. Para a Receita, abre
+  # túnel TLS pelo apuracao-saida (lista de hosts), e só quando tudo abaixo estiver liberado:
+  #   - instalação: APURACAO_CBS_REAL_AMBIENTES=production no .env (vazio = nenhuma conexão real; restrita não existe);
+  #   - workspace: conexão real ATIVADA na tela (admin, confirmação da raiz e do ambiente; nasce desativada), módulo
+  #     habilitado, vínculo ativo e credencial cadastrada;
+  #   - operação: só consulta de débitos e créditos da CBS. Pagamentos, recolhimentos, guias e IBS continuam
+  #     bloqueados em código (nenhuma variável os libera).
+  # O governo SIMULADO só existe fora de produção (APP_ENV=production recusa iniciar com ele). Ninguém depende dele
+  # para subir: credencial ausente, cofre sem chave, saída parada ou órgão indisponível não derrubam nada.
   apuracao-conector:
     <<: *hardening
     image: ctrlfiscal/apuracao-conector:${IMAGE_TAG:-dev}
@@ -237,9 +243,37 @@ services:
       APURACAO_COFRE_CHAVES_FILE: /run/secrets/apuracao_cofre_chaves
       INTERNAL_KEY_CORE_TO_APURACAO_FILE: /run/secrets/internal_core_to_apuracao
       INTERNAL_KEY_FISCAL_WORKER_TO_APURACAO_FILE: /run/secrets/internal_fiscal_worker_to_apuracao
+      # Ambientes com conexão REAL permitida nesta instalação: vazio (padrão) ou "production".
+      APURACAO_CBS_REAL_AMBIENTES: ${APURACAO_CBS_REAL_AMBIENTES:-}
+      # Proxy de saída (CONNECT): o Bearer e a credencial seguem cifrados no TLS até a Receita; o proxy só vê o host.
+      APURACAO_SAIDA_URL: http://apuracao-saida:3128
+      # Hosts aceitos na URL assinada do download (S3 da Receita): sem Bearer, sem redirecionamento, só https:443.
+      APURACAO_CBS_HOSTS_DOWNLOAD: ${APURACAO_CBS_HOSTS_DOWNLOAD:-*.receitafederal.gov.br,*.serpro.gov.br}
     secrets: [apuracao_cofre_chaves, internal_core_to_apuracao, internal_fiscal_worker_to_apuracao]
-    networks: [backend]
+    networks: [backend, apuracao-interna]
     deploy: {resources: {limits: {memory: 192m}}}
+
+  # Saída de rede da apuração: proxy CONNECT (apuracao_conector/saida.py) com lista FECHADA de hosts, só porta 443,
+  # sem IP literal e sem destino que resolva para rede interna/loopback/link-local. Não vê conteúdo (TLS de ponta a
+  # ponta entre conector e Receita): nem credencial, nem token, nem URL assinada; registra só host e bytes. Sem
+  # portas publicadas: só o conector o alcança (rede apuracao-interna). Mesma base de código do conector, imagem
+  # com nome próprio (versão e rollback por serviço). Sem segredos montados.
+  apuracao-saida:
+    <<: *hardening
+    image: ctrlfiscal/apuracao-saida:${IMAGE_TAG:-dev}
+    build: {context: ./services, dockerfile: apuracao-conector/Dockerfile}
+    command: ["python", "-m", "apuracao_conector.saida"]
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      APURACAO_SAIDA_HOSTS: api.receitafederal.gov.br,${APURACAO_CBS_HOSTS_DOWNLOAD:-*.receitafederal.gov.br,*.serpro.gov.br}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3128/saude', timeout=3)"]
+      interval: 10s
+      timeout: 3s
+      start_period: 15s
+      retries: 5
+    networks: [apuracao-interna, egress-apuracao]
+    deploy: {resources: {limits: {memory: 64m}}}
 
   # Seed de demonstração REMOVIDO do ambiente operacional (08/10/2026). core_api.seed só roda em ambiente
   # descartável, com ALLOW_DEMO_SEED=true; nenhuma rotina de startup cria empresas/usuários de demonstração.
@@ -299,6 +333,9 @@ networks:
   apigw:
     internal: true    # gateway ↔ core-api/fiscal-api; frontends fora
   egress-oficial: {}   # saída de rede só para o nfse-api
+  apuracao-interna:
+    internal: true    # conector ↔ apuracao-saida (nenhum outro serviço)
+  egress-apuracao: {}  # saída de rede só para o apuracao-saida (lista de hosts da Receita)
 
 volumes:
   mysql-data:

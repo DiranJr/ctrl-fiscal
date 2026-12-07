@@ -27,10 +27,10 @@
 #     continua em UTC de propósito, igual à instalação local, para não alterar valores ao migrar os dados;
 #   - rede "edge" (gateway ↔ frontends) passa a ser interna (sem saída para a internet);
 #   - conector da apuração assistida SEMPRE sem governo simulado (APURACAO_SIMULADO_ENABLED fixo em "false", o .env
-#     não muda isso) e só na rede interna "backend".
+#     não muda isso) e só em redes internas; a saída para a Receita passa pelo apuracao-saida (lista de hosts).
 #
 # ORÇAMENTO DE RECURSOS — VPS de 4 vCPU / 16 GB COMPARTILHADA com o host e outros sistemas (ex.: Carreiras).
-# Limites são TETOS (não reservas). Soma dos tetos ≈ 3,3 vCPU e ≈ 4,1 GB: sobra ≥ 0,7 vCPU e ≈ 12 GB garantidos
+# Limites são TETOS (não reservas). Soma dos tetos ≈ 3,4 vCPU e ≈ 4,2 GB: sobra ≥ 0,6 vCPU e ≈ 12 GB garantidos
 # para o host, o Nginx e os demais sistemas mesmo com o CTRL Fiscal no limite.
 #
 #   serviço          CPU    memória   observação
@@ -39,12 +39,13 @@
 #   fiscal-api       0.50    640m     1 processo uvicorn; DANFSe/ZIP; pool 5+5
 #   fiscal-worker    0.50    640m     só no ambiente ativo; lotes/exportações; pool 5+5
 #   nfse-api         0.20    256m     1 processo uvicorn; pool 5+5
-#   apuracao-conector 0.20   192m    1 processo uvicorn; sem banco; só rede interna (real bloqueado em código)
+#   apuracao-conector 0.20   192m    1 processo uvicorn; sem banco; só redes internas
+#   apuracao-saida   0.10     64m     proxy CONNECT (asyncio); só host da lista; até 32 túneis
 #   web (Next.js)    0.20    320m
 #   painel-fiscal    0.10     64m     nginx estático
 #   gateway          0.20    128m     corpos de upload em memória (até 26 MB por requisição)
 #   ----------------------------------
-#   total            3.30   4160m
+#   total            3.40   4224m
 #   *-migrate        0.50    256m     execução única a cada implantação (não somam em regime)
 #
 #   Conexões MySQL: 4 serviços × (5 + 5) = 40 no pior caso + migrações/root ≪ max_connections=120.
@@ -70,7 +71,7 @@ x-prod-labels: &prod-labels
   org.opencontainers.image.revision: ${CTRL_COMMIT:-desconhecido}
   org.opencontainers.image.created: ${CTRL_BUILD_DATE:-desconhecida}
 
-# APIs em Python (core-api, fiscal-api, nfse-api, apuracao-conector): o comando, o intervalo (10 s) e as 5
+# APIs em Python (core-api, fiscal-api, nfse-api, apuracao-conector, apuracao-saida): o comando, o intervalo (10 s) e as 5
 # tentativas continuam os do HEALTHCHECK da imagem; só o prazo de cada checagem e a carência de partida crescem.
 # Com 0,20 vCPU, só iniciar o Python da checagem leva 1,4–2,2 s com o serviço em repouso; na partida, com todos
 # subindo juntos, passou de 3 s cinco vezes seguidas e o nfse-api ficou "unhealthy" no ensaio da implantação.
@@ -181,6 +182,16 @@ services:
     logging: *prod-logging
     # 0.20 como o nfse-api: com 0.10 o healthcheck em Python (mesmo dos demais serviços) passava de 3 s no ensaio.
     deploy: {resources: {limits: {cpus: "0.20", memory: 192m}}}
+    healthcheck: *prod-saude-python
+
+  apuracao-saida:
+    image: ctrlfiscal/apuracao-saida:${VERSAO_APURACAO_SAIDA:-${VERSAO:?defina VERSAO}}
+    build: {labels: *prod-labels}
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+    logging: *prod-logging
+    deploy: {resources: {limits: {cpus: "0.10", memory: 64m}}}
     healthcheck: *prod-saude-python
 
   # ------------------------------------------------------------------------------------------ frontends

@@ -24,11 +24,12 @@ BANCOS=(ctrl_core ctrl_fiscal ctrl_nfse)
 # Mesma imagem fixada do compose.yaml (restauração de teste usa a mesma versão do servidor).
 IMAGEM_MYSQL="mysql:8.4@sha256:6ea90827b1100f8f2ae306a539f86d2c264a26ed435a2a9f75551dd5c3aeb242"
 IMAGEM_GATEWAY="nginxinc/nginx-unprivileged:1.28-alpine@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8"
-SERVICOS_IMAGEM=(core-api fiscal-api fiscal-worker nfse-api web painel-fiscal apuracao-conector)
+SERVICOS_IMAGEM=(core-api fiscal-api fiscal-worker nfse-api web painel-fiscal apuracao-conector apuracao-saida)
 # Cada serviço pode estar numa versão própria: VERSAO_<SERVIÇO> no .env (ex.: VERSAO_FISCAL_API), senão VERSAO.
 # As variáveis por serviço são gravadas só por deploy/versoes.sh restaurar e removidas pelo implantar.sh.
 SERVICOS_VERSIONADOS=("${SERVICOS_IMAGEM[@]}" rtc-calculator)
-# Banco de cada serviço (guarda de migrações). web, painel-fiscal, apuracao-conector e rtc-calculator não usam banco.
+# Banco de cada serviço (guarda de migrações). web, painel-fiscal, apuracao-conector, apuracao-saida e rtc-calculator
+# não usam banco.
 declare -A BANCO_DO_SERVICO=([core-api]=ctrl_core [fiscal-api]=ctrl_fiscal [fiscal-worker]=ctrl_fiscal [nfse-api]=ctrl_nfse)
 # Calculadora RTC: revisão do código oficial da Receita fixada no build (rótulo da imagem; deploy/rtc/Dockerfile).
 RTC_REVISAO_OFICIAL="0d4b073da96db8d015e50736d1552bbc7623224e"
