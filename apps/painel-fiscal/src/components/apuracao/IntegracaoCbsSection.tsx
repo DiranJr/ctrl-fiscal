@@ -60,6 +60,7 @@ export const IntegracaoCbsSection: React.FC = () => {
   const [formAberto, setFormAberto] = useState(false);
   const [metaAberto, setMetaAberto] = useState(false);
   const [remover, setRemover] = useState(false);
+  const [real, setReal] = useState<'ativar' | 'desativar' | null>(null);
 
   const carregar = useCallback(async () => {
     if (!api || !companyId) return;
@@ -176,6 +177,27 @@ export const IntegracaoCbsSection: React.FC = () => {
               {conexao?.sincronizacao.em && <LinhaRotulo rotulo="Última sincronização">{dataHora(conexao.sincronizacao.em)}</LinhaRotulo>}
             </div>
 
+            {ambiente !== 'mock' && modulo.conexao_real && (
+              <div className="pf-tile" data-variant="outline" data-conexao-real={modulo.conexao_real.ativa ? 'ativa' : 'desativada'}>
+                <div className="pf-tile-label">Conexão real com a Receita Federal</div>
+                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.25rem' }}>
+                  <Badge status={modulo.conexao_real.ativa ? 'AUTHORIZED' : 'DRAFT'} customLabel={modulo.conexao_real.ativa ? 'Ativa' : 'Desativada'} size="sm" />
+                  <span style={{ fontSize: '0.8125rem' }}>
+                    {modulo.conexao_real.ativa
+                      ? `Ativada em ${dataHora(modulo.conexao_real.ativada_em)}. Testar e consultar falam com a Receita Federal.`
+                      : 'Nada é enviado à Receita Federal deste workspace neste ambiente enquanto estiver desativada.'}
+                  </span>
+                  {admin && (modulo.conexao_real.ativa
+                    ? <Button size="sm" variant="outline" onClick={() => setReal('desativar')}>Desativar conexão real</Button>
+                    : <Button size="sm" onClick={() => setReal('ativar')}>Ativar conexão real</Button>)}
+                </div>
+                <p className="pf-help" style={{ margin: '0.35rem 0 0' }}>
+                  Só consulta de débitos e créditos da CBS. Cada solicitação consome a cota da Receita (4 por API por dia) e lê dados fiscais
+                  reais. Guias, pagamentos e recolhimentos não são liberados por esta ativação.
+                </p>
+              </div>
+            )}
+
             {teste && (
               <Notice variant={teste.resultado === 'VALIDADA' ? 'success' : 'error'}
                 title={teste.resultado === 'VALIDADA' ? 'Autenticação validada' : 'Autenticação recusada'}>{teste.mensagem}</Notice>
@@ -219,7 +241,7 @@ export const IntegracaoCbsSection: React.FC = () => {
             )}
             {admin && cred?.presente && bloqueioTeste && (
               <p className="pf-help" style={{ margin: 0 }} data-motivo="testar">
-                <strong>Testar conexão indisponível nesta instalação:</strong> {bloqueioTeste} Nada é enviado ao órgão; a credencial
+                <strong>Testar conexão indisponível agora:</strong> {bloqueioTeste} Nada é enviado ao órgão; a credencial
                 cadastrada, o nome e a validade continuam guardados e podem ser editados ou removidos.
               </p>
             )}
@@ -262,6 +284,12 @@ export const IntegracaoCbsSection: React.FC = () => {
         <FormMeta aberto={metaAberto} fechar={() => setMetaAberto(false)} modulo={modulo} ocupado={ocupado}
           salvar={(b) => executar(() => api.atualizarCredencial(companyId, ambiente, b), 'Nome e validade atualizados.')} />
       )}
+      {config && modulo?.conexao_real && ambiente !== 'mock' && (
+        <ConexaoRealModal acao={real} fechar={() => setReal(null)} raiz={config.cnpj_raiz} ambiente={ambiente} ocupado={ocupado}
+          automatica={modulo.consulta_automatica}
+          enviar={(b) => executar(() => api.definirConexaoReal(companyId, ambiente, { ...b, version: modulo.version }),
+            b.ativar ? 'Conexão real ativada. Nada foi consultado; use "Testar conexão" para autenticar.' : 'Conexão real desativada.')} />
+      )}
       <Modal isOpen={remover} onClose={() => setRemover(false)} title="Remover credencial do CTRL"
         description="Apaga só a cópia cifrada guardada no CTRL. A credencial continua válida na Receita Federal: para revogá-la, use o portal oficial."
         footer={<>
@@ -278,6 +306,63 @@ export const IntegracaoCbsSection: React.FC = () => {
         </p>
       </Modal>
     </ScreenSection>
+  );
+};
+
+/** Ativar: digitar a raiz e marcar a confirmação do ambiente. Desativar: sempre aceito (vale na hora). */
+const ConexaoRealModal: React.FC<{
+  acao: 'ativar' | 'desativar' | null; fechar: () => void; raiz: string; ambiente: Exclude<AmbienteApuracao, 'mock'>;
+  ocupado: boolean; automatica: boolean;
+  enviar: (b: { ativar: boolean; confirmation_cnpj_raiz?: string; confirmation_ambiente?: string }) => Promise<boolean>;
+}> = ({ acao, fechar, raiz, ambiente, ocupado, automatica, enviar }) => {
+  const [conf, setConf] = useState('');
+  const [ciente, setCiente] = useState(false);
+  const sair = () => {
+    setConf('');
+    setCiente(false);
+    fechar();
+  };
+  const ativar = acao === 'ativar';
+  return (
+    <Modal isOpen={acao !== null} onClose={sair} maxWidth="600px"
+      title={ativar ? 'Ativar conexão real com a Receita Federal' : 'Desativar conexão real'}
+      description={ativar
+        ? `Ambiente ${NOME_AMBIENTE[ambiente]}. Depois de ativada, "Testar conexão" pede um token à Receita e "Consultar" solicita débitos ou créditos reais da CBS desta raiz.`
+        : 'Testes e novas consultas deste workspace neste ambiente deixam de ser enviados à Receita. Os dados já recebidos ficam preservados.'}
+      footer={<>
+        <Button variant="ghost" onClick={sair}>Voltar</Button>
+        <Button variant={ativar ? 'primary' : 'danger'} isLoading={ocupado}
+          disabled={ativar && (!confirmacaoRaizOk(conf, raiz) || !ciente || automatica)}
+          onClick={async () => {
+            const ok = await enviar(ativar
+              ? { ativar: true, confirmation_cnpj_raiz: normalizarRaiz(conf), confirmation_ambiente: ambiente }
+              : { ativar: false });
+            if (ok) sair();
+          }}>{ativar ? 'Ativar' : 'Desativar'}</Button>
+      </>}>
+      {ativar ? (
+        <div className="pf-stack" style={{ gap: '0.75rem' }}>
+          <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.875rem' }}>
+            <li>Ativar não autentica nem consulta: nada é enviado agora.</li>
+            <li>Cada solicitação consome a cota da Receita (4 por API por dia) e o arquivo fica disponível por 48 horas.</li>
+            <li>Só débitos e créditos da CBS. Guias, pagamentos, recolhimentos e IBS continuam indisponíveis.</li>
+          </ul>
+          {automatica && (
+            <Notice variant="warning" title="Consulta automática ligada">Desligue a consulta automática antes: a primeira consulta real deve ser pedida na tela.</Notice>
+          )}
+          <Input label={`Confirme a raiz do CNPJ (${raiz})`} value={conf} onChange={(e) => setConf(e.target.value)} autoComplete="off" maxLength={10} />
+          <label className="pf-check">
+            <input type="checkbox" checked={ciente} onChange={(e) => setCiente(e.target.checked)} />
+            <span>Confirmo ativar a conexão real em <strong>{NOME_AMBIENTE[ambiente]}</strong> para a raiz {raiz}.</span>
+          </label>
+        </div>
+      ) : (
+        <p style={{ fontSize: '0.875rem', margin: 0 }}>
+          Nada mais é enviado, nem o acompanhamento de uma consulta já solicitada: ela fica aguardando. Se a conexão for reativada
+          em até 48 horas, o resultado ainda pode ser baixado sem nova solicitação.
+        </p>
+      )}
+    </Modal>
   );
 };
 

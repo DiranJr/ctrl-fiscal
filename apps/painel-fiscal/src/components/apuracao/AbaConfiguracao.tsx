@@ -47,7 +47,7 @@ export const AbaConfiguracao: React.FC<AbaProps & { onConfig: (c: ConfigApuracao
 
   return (
     <div className="pf-stack">
-      <Notice variant="warning" title="Integração oficial bloqueada nesta versão">{config.aviso}</Notice>
+      <Notice variant="warning" title="Consulta real só com ativação explícita">{config.aviso}</Notice>
       <ScreenSection title="Vínculo do workspace à raiz do CNPJ"
         description={<>Raiz <Mono>{config.cnpj_raiz}</Mono>. Só um workspace por raiz e ambiente; o SUPER_ADMIN valida cada pedido.</>}>
         {vinculo ? (

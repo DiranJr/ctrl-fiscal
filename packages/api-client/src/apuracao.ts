@@ -1,7 +1,8 @@
 /**
  * Apuração assistida IBS/CBS (cliente do painel). Configuração, cofre e vínculo à raiz ficam no core; consultas,
- * registros, conciliação, importação IBS e exportações na fiscal-api. Nada aqui é apuração oficial: a integração
- * real com os órgãos está bloqueada nesta versão (só o governo SIMULADO responde, no ambiente Simulação).
+ * registros, conciliação, importação IBS e exportações na fiscal-api. Nada aqui é apuração oficial. Conexão real:
+ * só a consulta de débitos e créditos da CBS em Produção, liberada na instalação E ativada explicitamente em cada
+ * workspace (definirConexaoReal); pagamentos, recolhimentos, guias e IBS por API continuam indisponíveis.
  */
 import type { DownloadTicket, JobStatusResponse } from './types.js';
 import { submeterTicket } from './client.js';
@@ -55,6 +56,9 @@ export interface ConexaoCbs {
   sincronizacao: { situacao: 'SEM_CREDENCIAL' | 'SEM_SINCRONIZACAO' | 'CONCLUIDA'; em: string | null; api: string | null };
 }
 
+/** Ativação EXPLÍCITA da conexão real (CBS fora da Simulação). Nasce desativada; ativar não consulta nada. */
+export interface ConexaoRealCbs { ativa: boolean; ativada_em: string | null; ativada_por: string | null }
+
 export interface ModuloApuracao {
   orgao: OrgaoApuracao;
   orgao_nome: string;
@@ -68,6 +72,8 @@ export interface ModuloApuracao {
   importacao_arquivo: boolean;
   pronto_para_consultar: boolean;
   bloqueios: BloqueioApuracao[];
+  /** Só CBS em Produção restrita e Produção (ausente na Simulação e no IBS). */
+  conexao_real?: ConexaoRealCbs;
 }
 
 export interface VinculoRaiz {
@@ -385,6 +391,13 @@ export class ApuracaoApi {
   /** Testar conexão: o servidor obtém/reaproveita o token; nada de token chega aqui. Não consome a cota. */
   testarCredencial(companyId: string, ambiente: AmbienteApuracao): Promise<TesteCredencial> {
     return this.core(`/companies/${companyId}/apuracao/modulos/CBS/${ambiente}/credencial/testar`, { method: 'POST' });
+  }
+
+  /** Ativa (confirmação da raiz e do ambiente; consulta automática desligada) ou desativa a conexão real com a
+   *  Receita Federal neste workspace e ambiente. Ativar não autentica nem consulta; desativar vale na hora. */
+  definirConexaoReal(companyId: string, ambiente: Exclude<AmbienteApuracao, 'mock'>,
+    body: { ativar: boolean; version: number; confirmation_cnpj_raiz?: string; confirmation_ambiente?: string }): Promise<ConfigApuracao> {
+    return this.core(`/companies/${companyId}/apuracao/modulos/CBS/${ambiente}/conexao-real`, json('PUT', body));
   }
 
   removerCredencial(companyId: string, ambiente: AmbienteApuracao): Promise<ConfigApuracao> {

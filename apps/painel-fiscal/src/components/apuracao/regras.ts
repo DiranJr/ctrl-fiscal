@@ -105,12 +105,15 @@ export type AcaoCredencial = 'cadastrar' | 'testar';
 // Cadastrar só CIFRA e guarda (não chama o órgão): depende apenas do conector e do cofre da instalação. Testar e
 // consultar chamam o órgão: dependem também do contrato liberado (real) ou do governo simulado ligado (Simulação).
 const BLOQUEIA_CADASTRO = ['CONECTOR_NAO_CONFIGURADO', 'CONECTOR_INDISPONIVEL', 'COFRE_INDISPONIVEL'];
+// Do workspace, só a conexão real desativada impede o TESTE (ele fala com a Receita); módulo, vínculo e terceiros não.
+const BLOQUEIA_TESTE_NO_WORKSPACE = ['CONEXAO_REAL_DESATIVADA'];
 
-/** Por que a ação não pode ser feita AGORA nesta instalação (bloqueios de escopo "instalacao" ou "orgao", que não se
- *  resolvem no workspace). null = disponível. O cadastro existente é preservado em qualquer caso. */
+/** Por que a ação não pode ser feita AGORA (bloqueios da instalação ou do órgão, que não se resolvem no workspace, e
+ *  a conexão real ainda não ativada). null = disponível. O cadastro existente é preservado em qualquer caso. */
 export function motivoAcaoBloqueada(modulo: Pick<ModuloApuracao, 'bloqueios'> | null | undefined,
   acao: AcaoCredencial): string | null {
-  const externos = (modulo?.bloqueios || []).filter((b) => b.escopo === 'instalacao' || b.escopo === 'orgao');
+  const externos = (modulo?.bloqueios || []).filter((b) => b.escopo === 'instalacao' || b.escopo === 'orgao'
+    || (acao === 'testar' && BLOQUEIA_TESTE_NO_WORKSPACE.includes(b.code)));
   const pesam = acao === 'cadastrar' ? externos.filter((b) => BLOQUEIA_CADASTRO.includes(b.code)) : externos;
   if (!pesam.length) return null;
   return Array.from(new Set(pesam.map((b) => b.message))).join(' ');
@@ -141,14 +144,14 @@ export function etapasConexao(modulo: (Pick<ModuloApuracao, 'habilitado' | 'cred
     { etapa: 'autenticacao', titulo: 'Autenticação validada',
       estado: !validacao ? (bloqueio ? 'BLOQUEADA' : 'PENDENTE') : validacao.resultado === 'VALIDADA' ? 'OK' : 'FALHA',
       texto: !presente ? 'Depende da credencial.'
-        : !validacao ? (bloqueio ? `Teste indisponível nesta instalação: ${bloqueio}` : 'Ainda não testada com esta credencial. Use "Testar conexão".')
+        : !validacao ? (bloqueio ? `Teste indisponível agora: ${bloqueio}` : 'Ainda não testada com esta credencial. Use "Testar conexão".')
           : validacao.resultado === 'VALIDADA' ? 'O órgão emitiu token para esta credencial.' : (validacao.mensagem || 'Autenticação recusada pelo órgão.') },
     { etapa: 'consulta', titulo: 'Consulta autorizada',
       estado: cons?.situacao === 'AUTORIZADA' ? 'OK' : cons?.situacao === 'RECUSADA' ? 'FALHA' : bloqueio ? 'BLOQUEADA' : 'PENDENTE',
       texto: !presente ? 'Depende da credencial.'
         : cons?.situacao === 'AUTORIZADA' ? 'O órgão aceitou uma consulta desta credencial.'
           : cons?.situacao === 'RECUSADA' ? (cons.mensagem || 'O órgão recusou a consulta (sem autorização ou escopo).')
-            : !consultaDecidida && bloqueio ? `Consulta indisponível nesta instalação: ${bloqueio}`
+            : !consultaDecidida && bloqueio ? `Consulta indisponível agora: ${bloqueio}`
               : 'Só se confirma quando o órgão aceitar uma consulta real; autenticar não basta.' },
     { etapa: 'sincronizacao', titulo: 'Sincronização concluída',
       estado: sinc?.situacao === 'CONCLUIDA' ? 'OK' : 'PENDENTE',

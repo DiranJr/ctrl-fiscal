@@ -155,12 +155,21 @@ test('motivo por ação: cadastrar só depende do conector e do cofre; testar ta
   assert.equal(motivoAcaoBloqueada(null, 'testar'), null);
 });
 
+test('conexão real desativada no workspace impede testar (fala com a Receita), não impede cadastrar', () => {
+  const m = { bloqueios: [bl('CONEXAO_REAL_DESATIVADA', 'workspace', 'Conexão real desativada.'), bl('VINCULO_RAIZ_AUSENTE', 'workspace')] };
+  assert.equal(motivoAcaoBloqueada(m, 'cadastrar'), null);
+  assert.equal(motivoAcaoBloqueada(m, 'testar'), 'Conexão real desativada.');
+  const e = etapasConexao({ habilitado: true, credencial: cred(), bloqueios: m.bloqueios }, semConsulta);
+  assert.equal(estados(e), 'OK,OK,BLOQUEADA,BLOQUEADA,PENDENTE');
+  assert.match(e[2].texto, /Teste indisponível agora: Conexão real desativada\./);
+});
+
 test('autenticação e consulta bloqueadas mostram o motivo; o cadastro continua "Sim"', () => {
   const e = etapasConexao({ habilitado: true, credencial: cred(),
     bloqueios: [bl('CONTRATO_NAO_CONFIRMADO', 'orgao', 'Formato do /token não publicado.')] }, semConsulta);
   assert.equal(estados(e), 'OK,OK,BLOQUEADA,BLOQUEADA,PENDENTE');
-  assert.match(e[2].texto, /Teste indisponível nesta instalação: Formato do \/token não publicado\./);
-  assert.match(e[3].texto, /Consulta indisponível nesta instalação/);
+  assert.match(e[2].texto, /Teste indisponível agora: Formato do \/token não publicado\./);
+  assert.match(e[3].texto, /Consulta indisponível agora/);
   // sem credencial nada fica "bloqueado": continua pendente (depende da credencial)
   const vazio = etapasConexao({ habilitado: true, credencial: { presente: false, impressao: null, kid: null, atualizada_em: null },
     bloqueios: [bl('CONTRATO_NAO_CONFIRMADO', 'orgao')] }, null);

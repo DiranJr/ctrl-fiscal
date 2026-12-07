@@ -75,8 +75,9 @@ export const ApuracaoPage: React.FC = () => {
         {estado && <SeloCargaParcial parcial={cargaParcial(estado)} />}
       </div>
       <Notice variant="warning" title="Não é apuração oficial">
-        Os dados vêm do que foi consultado ou importado e a cobertura é inferida. A integração real com a Receita Federal e o CGIBS está
-        bloqueada nesta versão; só o governo simulado (ambiente Simulação) responde. Guias de pagamento não são geradas.
+        Os dados vêm do que foi consultado ou importado e a cobertura é inferida. A consulta real à Receita Federal cobre só débitos e
+        créditos da CBS em Produção, e só depois que o administrador ativar a conexão real neste workspace. Pagamentos, recolhimentos
+        e IBS por API continuam indisponíveis; guias de pagamento não são geradas.
       </Notice>
       <div className="pf-tabs" role="tablist" aria-label="Seções da apuração">
         {abas.map((a) => (
