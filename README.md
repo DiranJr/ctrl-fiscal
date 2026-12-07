@@ -64,7 +64,7 @@ liberado e o que continua bloqueado.
 | **Cancelamento** (eventos 101101 e 101103, pedido com confirmação individual e acompanhamento da análise fiscal) | Implementado e testado com governo simulado. Em produção depende de `NFSE_PRODUCTION_CANCELLATION_ENABLED`, **habilitado pelo titular** na configuração da VPS; cada pedido exige confirmação explícita de um usuário com a permissão `cancel`. **Não foi homologado** oficialmente. |
 | **Administração**: usuários, vínculos por empresa, SUPER_ADMIN, link de ativação de uso único, revogação de sessões | Em uso. |
 | **Certificado A1** por workspace: upload do PFX, validação da cadeia ICP-Brasil e LCR, cofre cifrado | Em uso (um certificado ativo por workspace). |
-| **Apuração assistida IBS/CBS** (débitos e créditos CBS, arquivo IBS, cobertura, lacunas, conciliação, exportação) | Implementada e testada **só com o governo simulado**. Integração real com a RFB e o CGIBS **bloqueada em código**; importação do arquivo IBS (upload) disponível. **Nada validado oficialmente.** Ver [Apuração assistida IBS/CBS](#apuração-assistida-ibscbs-integração-real-bloqueada). |
+| **Apuração assistida IBS/CBS** (débitos e créditos CBS, arquivo IBS, cobertura, lacunas, conciliação, exportação) | Implementada e testada com o governo simulado e com a Receita simulada por HTTP. **Conexão real só para consultar débitos e créditos da CBS em produção**, liberada na instalação (`APURACAO_CBS_REAL_AMBIENTES`) e **ativada explicitamente em cada workspace**; pagamentos, recolhimentos, guias e IBS por API **bloqueados em código**; importação do arquivo IBS (upload) disponível. **Ainda não testada contra a Receita real.** Ver [Apuração assistida IBS/CBS](#apuração-assistida-ibscbs). |
 
 Até o momento a plataforma foi utilizada com **uma única empresa real**.
 
@@ -126,8 +126,9 @@ Até o momento a plataforma foi utilizada com **uma única empresa real**.
 - Somente o gateway publica porta, e só em `127.0.0.1`; na VPS o HTTPS é terminado pelo Nginx do host, que
   sobrescreve `X-Forwarded-For` (o cliente não consegue forjar o IP). O gateway só aceita `X-Forwarded-For` e
   `X-Forwarded-Proto` vindos do endereço confiável `TRUSTED_PROXY_IP`.
-- Redes Docker internas: MySQL, worker e conector sem acesso externo; o `nfse-api` é o único com saída
-  (`egress-oficial`) e só para hosts oficiais permitidos.
+- Redes Docker internas: MySQL, worker e conector da apuração sem acesso externo. Só dois serviços têm saída: o
+  `nfse-api` (`egress-oficial`), só para hosts oficiais permitidos, e o `apuracao-saida` (`egress-apuracao`), proxy
+  CONNECT só para os hosts da Receita, por onde o conector abre o túnel TLS da consulta CBS.
 - Containers `read_only`, `cap_drop: ALL`, `no-new-privileges`, usuários não-root, imagens base fixadas por digest.
 - Segredos somente como arquivos (`*_FILE` / Docker secrets), nunca em variáveis de ambiente ou no repositório.
 - Senhas com Argon2id; tokens de acesso curtos; refresh em cookie `HttpOnly` `__Secure-` com rotação e detecção
@@ -476,7 +477,7 @@ sonda de dentro dele (se falhar, desliga sozinho). `deploy/rtc.sh desabilitar` r
 sobreposição e remove o container: a tela responde "Calculadora indisponível — não habilitada" (503
 `RTC_DISABLED`) e descarta resultados anteriores. Nenhum dado de nota depende dela. Não executar downgrade de banco.
 
-## Apuração assistida IBS/CBS (integração real bloqueada)
+## Apuração assistida IBS/CBS
 
 Tela **Apuração IBS/CBS** (menu visível só com alguma permissão da apuração) e **Administração → Vínculos da
 apuração** (SUPER_ADMIN). Nada nela é apuração oficial nem guia de pagamento.
@@ -488,6 +489,11 @@ apuração** (SUPER_ADMIN). Nada nela é apuração oficial nem guia de pagament
 - **Cofre de credenciais**: `client_id`/`client_secret` da RFB são só de gravação; o conector `apuracao-conector`
   cifra (AES-256-GCM, AAD amarrada a empresa, órgão, ambiente e raiz) e o core guarda só o envelope. Segredo,
   token e URL assinada nunca voltam à tela, a logs ou a exportações.
+- **Conexão real com a Receita Federal** (core, migração 0010): nasce **desativada** em todo workspace e ambiente.
+  Quem administra a credencial a ativa no bloco "Conexão real com a Receita Federal" (mesma tela da credencial),
+  digitando a raiz e confirmando o ambiente, com a consulta automática desligada. Ativar não autentica nem
+  consulta; desativar vale na hora (nem o acompanhamento de uma consulta já pedida é enviado; ela espera e, se a
+  conexão voltar em até 48 h, o resultado ainda é baixado). Ativação e desativação ficam na auditoria.
 - **Credencial CBS** em **Configurações → Integrações fiscais → Apuração Assistida CBS** (core, migração 0009):
   cadastrar, substituir, editar nome e validade informada, **Testar conexão** (ação explícita) e remover, só com
   `admin` + `apuracao_config`. Cinco estados separados: módulo habilitado, credencial cadastrada, autenticação
@@ -513,15 +519,28 @@ apuração** (SUPER_ADMIN). Nada nela é apuração oficial nem guia de pagament
   e aparecem como "não informado", nunca calculados. Pagamento não extingue débito; nota de compra não libera
   crédito: só o registro oficial.
 
-**Desabilitado nesta versão** (contratos externos incompletos ou não autorizados): consulta CBS real (formato do
-`/token` e URL da produção restrita não publicados), pagamentos e recolhimentos CBS fora da Simulação (aba e
-tabela da migração fiscal 0014 prontas, liberação pela RFB não confirmada), consulta IBS por API e
-webhook (rota e segurança não especificadas), guias RAD/PCONT. Só o ambiente **Simulação** responde, com o governo
-simulado, que é recusado com `APP_ENV=production`.
+**Contrato da consulta real** (Receita Integra v1.4 e o exemplo do manual do desenvolvedor do CGIBS): `POST
+https://api.receitafederal.gov.br/token` com HTTP Basic (`client_id:client_secret`) e corpo
+`grant_type=client_credentials`; token de 60 min reaproveitado (no máximo 2 pedidos por hora e credencial, com
+guarda local); `POST /apuracao-cbs/v2/{debitos|creditos}/{raiz}`, `GET /situacao/{tíquete}`, `GET
+/download/{tíquete}` e o arquivo pela `urlAssinada`, **sem** o Bearer, sem seguir redirecionamento, só `https:443`
+em host da lista `APURACAO_CBS_HOSTS_DOWNLOAD` (padrão `*.receitafederal.gov.br,*.serpro.gov.br`; host fora dela
+é recusado com o nome na mensagem, para o administrador decidir incluí-lo). Sem conexão antes do envio, nada é
+contado; sem resposta depois do envio, o pedido fica incerto e não é reenviado.
+
+**Desabilitado nesta versão** (contratos externos incompletos ou não autorizados): produção restrita da CBS (URL não
+publicada), pagamentos e recolhimentos CBS fora da Simulação (aba e tabela da migração fiscal 0014 prontas,
+liberação pela RFB não confirmada), consulta IBS por API e webhook (rota e segurança não especificadas), guias
+RAD/PCONT. Nenhuma variável libera esses itens. O governo simulado é recusado com `APP_ENV=production`.
 
 **Implantação:** o conector `apuracao-conector` faz parte da instalação (serviço do `compose.yaml`, imagem no
-pacote, `deploy/implantar.sh` confere a saúde). Ele fica só na rede interna `backend`, sem saída para a internet,
-sem banco e sem porta; nenhum serviço depende dele para subir, então conector parado, cofre sem chave, credencial
+pacote, `deploy/implantar.sh` confere a saúde). Ele fica só nas redes internas `backend` e `apuracao-interna`, sem
+rota para a internet, sem banco e sem porta. A saída para a Receita é o serviço `apuracao-saida` (mesma base de
+código, imagem própria): proxy CONNECT que aceita só os hosts da lista, só a porta 443, nunca IP literal nem nome
+que resolva para rede interna; não vê o conteúdo (TLS de ponta a ponta), registra só host e bytes, sem portas e sem
+segredos. A conexão real só existe com `APURACAO_CBS_REAL_AMBIENTES=production` no `.env` (vazio por padrão; o
+`implantar.sh` recusa outro valor) **e** a ativação no workspace. Nenhum serviço depende do conector nem da saída
+para subir, então conector parado, cofre sem chave, credencial
 ausente ou órgão indisponível aparecem na tela como motivo da ação bloqueada e não derrubam nada. Em produção o
 governo simulado é proibido três vezes: valor fixo `false` na sobreposição de produção, recusa do `implantar.sh` se
 o `.env` pedir outro e recusa do próprio conector com `APP_ENV=production`. Segredos novos (criados só se faltarem por

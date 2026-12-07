@@ -430,3 +430,36 @@ def test_desativar_no_meio_de_uma_consulta(apr):
         st.clock.advance(seconds=61)
     sol = _estado(apr, "production")["ultimas_solicitacoes"][0]
     assert sol["status"] == "CONCLUIDA" and apr["gov"].chamadas["solicitar"] == 1
+
+
+def test_host_de_download_fora_da_lista_espera_a_inclusao_dentro_das_48h(apr):
+    """O host da urlAssinada não é publicado: se vier outro, nada é baixado, o motivo mostra o host e, incluído o host
+    na lista (recriação do conector), o MESMO tíquete conclui, sem nova solicitação (cota preservada)."""
+    from test_apuracao import _ativar_real, _consultar, _credencial, _deb, _estado, _habilitar, _vinculo
+
+    st, rfb = apr["stack"], apr["rfb"]
+    apr["gov"].incluir(apr["raiz"], "debitos", "12/2026", _deb("K-HOST", "2027-01-08T10:00:00Z", 70, 40))
+    rfb.gov.host_arquivos = rfb.host_arquivos = "bucket-rfb.s3.sa-east-1.amazonaws.com"
+    _habilitar(apr, amb="production")
+    _vinculo(apr, "production")
+    _credencial(apr, "production")
+    assert _ativar_real(apr).status_code == 200
+    assert _consultar(apr, amb="production").status_code == 202
+    w = apr["worker"]()
+    for _ in range(4):
+        w.run_apuracao()
+        st.clock.advance(seconds=61)
+    sol = _estado(apr, "production")["ultimas_solicitacoes"][0]
+    assert sol["status"] == "BAIXANDO" and not _req(rfb, rfb.host_arquivos)
+    assert "bucket-rfb.s3.sa-east-1.amazonaws.com" in (sol.get("mensagem") or "")
+    # o administrador inclui o host (na instalação: .env + recriar conector e saída)
+    conector = st.core_app.state.ctx.apuracao_http.app
+    conector.state.reais_cbs["production"].hosts_download += ("*.s3.sa-east-1.amazonaws.com",)
+    for _ in range(40):
+        w.run_apuracao()
+        st.clock.advance(minutes=5)
+        sol = _estado(apr, "production")["ultimas_solicitacoes"][0]
+        if sol["status"] == "CONCLUIDA":
+            break
+    assert sol["status"] == "CONCLUIDA" and apr["gov"].chamadas["solicitar"] == 1
+    assert len(_req(rfb, rfb.host_arquivos)) == 1
