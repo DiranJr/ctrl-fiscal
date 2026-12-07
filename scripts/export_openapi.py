@@ -1,6 +1,6 @@
 """Gera os contratos canônicos contracts/openapi-core.json e contracts/openapi-fiscal.json.
 
-Uso: python scripts/export_openapi.py [--out contracts/sprint-02 --version 0.2.0]   (não acessa banco nem rede)
+Uso: python scripts/export_openapi.py [--out contracts --version <versão>]   (não acessa banco nem rede)
 """
 from __future__ import annotations
 

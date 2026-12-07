@@ -91,6 +91,25 @@ npm-debug.log*
 .chrome-test-profile/
 /test-results/
 /playwright-report/
+# Capturas, gravações, traces e relatórios de execução (descartáveis; as de validação vão em docs/evidencias,
+# que também fica fora). Imagens da aplicação ficam em public/ e assets/ e continuam versionadas.
+/*.png
+/*.jpg
+/*.jpeg
+/*.gif
+/screenshots/
+/capturas/
+/gravacoes/
+/relatorios/
+*.har
+*.webm
+*.mp4
+trace.zip
+*.trace.zip
+/scratch/
+/tmp/
+.cache/
+*.swp
 
 # ---- Logs, temporários e volumes locais ----------------------------------------
 *.log
