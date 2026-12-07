@@ -112,6 +112,16 @@ def _credencial(ap, amb="mock", cid=CID, segredo=SEGREDO):  # noqa: ANN001, ANN2
     return r.json()
 
 
+def _ativar_real(ap, amb="production", ativar=True, h=None):  # noqa: ANN001, ANN202
+    """Ativação EXPLÍCITA da conexão real no workspace A (admin + apuracao_config, confirmação da raiz e do ambiente)."""
+    v = _mod(_cfg(ap), "CBS", amb)["version"]
+    corpo = {"ativar": ativar, "version": v}
+    if ativar:
+        corpo.update(confirmation_cnpj_raiz=ap["raiz"], confirmation_ambiente=amb)
+    return ap["stack"].core.put(f"{P}/companies/{ap['a']}/apuracao/modulos/CBS/{amb}/conexao-real",
+                                headers=h or ap["ha"], json=corpo)
+
+
 def _pronto(ap, amb="mock"):  # noqa: ANN001, ANN202
     _habilitar(ap, amb=amb)
     _vinculo(ap, amb)
@@ -171,7 +181,8 @@ def test_tudo_nasce_desligado_com_motivos(ap):
     assert {"MODULO_DESABILITADO", "VINCULO_RAIZ_AUSENTE", "CREDENCIAL_AUSENTE", "TERCEIROS_NAO_INFORMADO",
             "CONTRATO_NAO_CONFIRMADO"} <= codes
     assert not cbs["pronto_para_consultar"]
-    assert {f["funcao"] for f in cfg["funcoes_desabilitadas"]} >= {"CBS_CONSULTA_REAL", "IBS_API", "GUIAS"}
+    assert {f["funcao"] for f in cfg["funcoes_desabilitadas"]} >= {"CBS_PRODUCAO_RESTRITA", "IBS_API", "GUIAS"}
+    assert "CONEXAO_REAL_DESATIVADA" in codes  # conexão real nasce desativada em todo workspace
 
 
 def test_modulo_versao_e_leitor_sem_config(ap):
@@ -468,15 +479,20 @@ def test_ambiente_real_bloqueado_nada_enviado_cota_devolvida(ap):
     _vinculo(ap, "restricted")
     _credencial(ap, "restricted")
     cfg = _mod(_cfg(ap), "CBS", "restricted")
+    assert {b["code"] for b in cfg["bloqueios"]} == {"CONEXAO_REAL_DESATIVADA", "CONTRATO_NAO_CONFIRMADO"}
+    r = _consultar(ap, amb="restricted")  # workspace sem conexão real: nem agenda
+    assert r.status_code == 409 and "CONEXAO_REAL_DESATIVADA" in r.text
+    assert _ativar_real(ap, "restricted").status_code == 200
+    cfg = _mod(_cfg(ap), "CBS", "restricted")
     assert not cfg["pronto_para_consultar"]
     assert {b["code"] for b in cfg["bloqueios"]} == {"CONTRATO_NAO_CONFIRMADO"}
-    # a fiscal-api só confere o workspace; o conector bloqueia na hora do envio
+    # a fiscal-api só confere o workspace; o conector bloqueia na hora do envio (produção restrita sem endereço)
     assert _consultar(ap, amb="restricted").status_code == 202
     _rodar(ap, vezes=1)
     e = _estado(ap, "restricted")
     sol = e["ultimas_solicitacoes"][0]
     assert sol["status"] == "NAO_ENVIADA" and sol["codigo"] == "CONECTOR_BLOQUEADO"
-    assert "token" in sol["mensagem"].lower()
+    assert "produção restrita" in sol["mensagem"].lower()
     assert e["cota"]["usadas"]["debitos"] == 0 and ap["gov"].chamadas["solicitar"] == 0
 
 

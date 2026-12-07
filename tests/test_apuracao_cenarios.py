@@ -297,6 +297,10 @@ def test_pagamentos_e_recolhimentos_so_no_simulado(ap):
     from apuracao_conector.modulos.base import ModuloBloqueado
     from apuracao_conector.modulos.cbs.real import ProvedorCbsReal
 
-    with pytest.raises(ModuloBloqueado) as b:
-        ProvedorCbsReal("production").solicitar(None, "recolhimentos", ap["raiz"])
-    assert any("recolhimentos" in m for m in b.value.motivos)
+    # mesmo com a instalação liberada e a saída configurada, pagamentos/recolhimentos não saem
+    prov = ProvedorCbsReal("production", st.clock, habilitados=frozenset({"production"}),
+                           saida_url="http://apuracao-saida:3128")
+    for api in ("recolhimentos", "pagamentos"):
+        with pytest.raises(ModuloBloqueado) as b:
+            prov.solicitar(None, api, ap["raiz"])
+        assert b.value.codigo == "API_NAO_LIBERADA" and any(api in m for m in b.value.motivos)

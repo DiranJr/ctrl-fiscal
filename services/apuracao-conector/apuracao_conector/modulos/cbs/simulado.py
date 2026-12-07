@@ -49,6 +49,7 @@ class GovernoCbsSimulado:
         self._falhas: list[tuple[str, ErroOrgao]] = []
         self._timeouts_post = 0
         self.chamadas: Counter = Counter()
+        self.host_arquivos = "arquivos.simulado.invalid"  # host da URL assinada (o servidor HTTP simulado troca)
 
     # ------------------------------------------------------------------ preparação (testes)
     def registrar_credencial(self, client_id: str, client_secret: str, raizes: set[str]) -> None:
@@ -192,7 +193,8 @@ class GovernoCbsSimulado:
             if (t is None or t["client_id"] != client_id or t.get("forcada") or t["situacao"] != "CONCLUIDA"
                     or agora > t["concluido"] + timedelta(hours=contrato.VALIDADE_ARQUIVO_HORAS)):
                 raise ErroOrgao(404, "ARQUIVO_INDISPONIVEL", "Arquivo indisponível.")
-            url = f"https://arquivos.simulado.invalid/{secrets.token_hex(12)}?assinatura={secrets.token_hex(16)}"
+            url = (f"https://{self.host_arquivos}/retorno/{secrets.token_hex(12)}.json"
+                   f"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature={secrets.token_hex(16)}")
             expira = t["concluido"] + timedelta(hours=contrato.VALIDADE_ARQUIVO_HORAS)
             self._urls[url] = (tiquete, expira)
             return {"urlAssinada": url, "urlAssinadaExpiraEm": expira.isoformat()}

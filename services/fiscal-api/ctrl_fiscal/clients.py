@@ -308,7 +308,7 @@ class ApuracaoClient:
         code = d.get("code") or f"HTTP_{r.status_code}"
         enviado: bool | None = True
         if code in ("CONECTOR_BLOQUEADO", "COFRE_INDISPONIVEL", "CREDENCIAL_INVALIDA", "ORGAO_INVALIDO",
-                    "SERVICE_UNAUTHENTICATED", "SERVICE_FORBIDDEN", "VALIDATION_ERROR"):
+                    "SERVICE_UNAUTHENTICATED", "SERVICE_FORBIDDEN", "VALIDATION_ERROR", "NAO_ENVIADO"):
             enviado = False
         elif code == "RESULTADO_INCERTO":
             enviado = None

@@ -23,6 +23,18 @@ class ErroOrgao(Exception):
         self.mensagem = mensagem
 
 
+class NaoEnviado(Exception):
+    """O pedido NÃO chegou ao órgão (sem conexão, saída de rede recusada, token não obtido): a cota da solicitação não
+    foi consumida e quem chama pode registrar "nada enviado". `status` é o HTTP do órgão quando ele respondeu ao /token
+    (ex.: 401 credencial recusada); None quando nada respondeu."""
+
+    def __init__(self, codigo: str, mensagem: str, status: int | None = None) -> None:
+        super().__init__(codigo)
+        self.codigo = codigo
+        self.mensagem = mensagem
+        self.status = status
+
+
 class ResultadoIncerto(Exception):
     """O pedido pode ter sido aceito pelo órgão sem que a resposta chegasse (timeout depois do envio).
 

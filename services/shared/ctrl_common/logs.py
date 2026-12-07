@@ -44,3 +44,4 @@ def configure_logging(level: str = "INFO") -> None:
     root.setLevel(level)
     # Logs de acesso do uvicorn não incluem corpo; cabeçalhos não são registrados.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)

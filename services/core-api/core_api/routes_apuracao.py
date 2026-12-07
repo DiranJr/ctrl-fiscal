@@ -15,8 +15,10 @@ Invariantes (aqui e no banco, nunca só na interface):
   Estados separados: módulo habilitado, credencial cadastrada, autenticação validada (teste), consulta autorizada e
   sincronização concluída (essas duas só o órgão confirma, numa consulta real: ver fiscal-api);
 - "pronto para consultar" é calculado (módulo habilitado + vínculo ATIVO + credencial + workspace ativo + terceiros
-  informados + conector liberado). O conector real está bloqueado em código nesta versão: nenhuma combinação de
-  configuração liga uma consulta oficial.
+  informados + conector liberado + conexão real ATIVADA, fora da Simulação). A conexão real é uma ação explícita por
+  workspace e ambiente (admin + apuracao_config, confirmação da raiz e do ambiente, auditoria), nasce desativada e
+  se soma à trava da instalação (o conector só opera o real nos ambientes liberados em APURACAO_CBS_REAL_AMBIENTES).
+  Só débitos e créditos da CBS em Produção; pagamentos, recolhimentos, guias e IBS por API continuam indisponíveis.
 """
 from __future__ import annotations
 
@@ -66,9 +68,9 @@ PORTAL = {
 
 # Funções que dependem de contratos externos incompletos: aparecem DESABILITADAS, com o motivo (nunca escondidas).
 FUNCOES_DESABILITADAS = [
-    {"funcao": "CBS_CONSULTA_REAL", "titulo": "Consulta CBS real (débitos e créditos) na Receita Federal",
-     "motivo": "Formato do pedido de token (/token) e endereço da produção restrita não publicados pela RFB. "
-               "Ativação em produção não autorizada nesta versão."},
+    {"funcao": "CBS_PRODUCAO_RESTRITA", "titulo": "Consulta CBS real na Produção Restrita (testes)",
+     "motivo": "A Receita Federal não publicou o endereço da produção restrita das APIs da CBS. A consulta real "
+               "existe só em Produção (débitos e créditos), com a conexão real ativada no workspace."},
     {"funcao": "CBS_PAGAMENTOS_RECOLHIMENTOS", "titulo": "Consulta CBS de pagamentos e recolhimentos",
      "motivo": "Operações só documentadas: a RFB não confirmou a liberação (só débitos e créditos foram liberados)."},
     {"funcao": "IBS_API", "titulo": "Consulta IBS por API (CGIBS)",
@@ -198,6 +200,9 @@ def bloqueios(c: Company, w: Workspace | None, m: ApuracaoModulo | None, v: Apur
         add("VINCULO_RAIZ_AUSENTE", "Vínculo à raiz do CNPJ não solicitado neste ambiente.", "workspace")
     elif v.status != "ATIVO":
         add("VINCULO_RAIZ_PENDENTE", "Vínculo à raiz aguardando validação do SUPER_ADMIN.", "workspace")
+    if orgao == "CBS" and ambiente != "mock" and (m is None or m.conexao_real_ativada_em is None):
+        add("CONEXAO_REAL_DESATIVADA", f"Conexão real com a Receita Federal desativada neste workspace em "
+                                       f"{NOME_AMBIENTE[ambiente]} (ativação explícita do administrador).", "workspace")
     if orgao == "CBS":
         if m is None or not m.credencial_envelope:
             add("CREDENCIAL_AUSENTE", "Credencial da API (client_id/client_secret) não cadastrada.", "workspace")
@@ -236,9 +241,26 @@ def bloqueios(c: Company, w: Workspace | None, m: ApuracaoModulo | None, v: Apur
                 if not info.get("simulado"):
                     add("SIMULACAO_DESLIGADA", "Governo simulado desligado nesta instalação.", "instalacao")
             elif info.get("real_bloqueado", True):
-                for motivo in info.get("motivos") or ["Integração real bloqueada nesta versão."]:
-                    add("CONTRATO_NAO_CONFIRMADO", motivo, "orgao")
+                itens = info.get("bloqueios") or [{"code": "CONTRATO_NAO_CONFIRMADO", "message": m}
+                                                  for m in info.get("motivos") or []]
+                for b in itens or [{"code": "CONTRATO_NAO_CONFIRMADO",
+                                    "message": "Integração real bloqueada no conector."}]:
+                    add(str(b.get("code") or "CONTRATO_NAO_CONFIRMADO"), str(b.get("message") or ""),
+                        "instalacao" if b.get("code") in ("REAL_DESLIGADO_NA_INSTALACAO", "SAIDA_NAO_CONFIGURADA")
+                        else "orgao")
     return out
+
+
+AVISO = ("Consulta real da CBS: só débitos e créditos, só em Produção, e só depois que o administrador ATIVAR a conexão "
+         "real neste workspace (além da instalação liberada, do vínculo validado e da credencial). Cada solicitação "
+         "consome a cota da Receita (4 por API por dia) e lê dados fiscais reais. Pagamentos, recolhimentos, guias e "
+         "IBS por API continuam indisponíveis. O ambiente Simulação nunca fala com a Receita.")
+
+
+def _conexao_real_out(m: ApuracaoModulo | None) -> dict:
+    return {"ativa": bool(m is not None and m.conexao_real_ativada_em is not None),
+            "ativada_em": m.conexao_real_ativada_em if m is not None else None,
+            "ativada_por": m.conexao_real_ativada_por if m is not None else None}
 
 
 def _cred_out(m: ApuracaoModulo | None, hoje: date) -> dict:
@@ -274,6 +296,7 @@ def config_out(s: Session, c: Company, conector: dict | None, now: datetime) -> 
                 "habilitado": bool(m and m.habilitado), "consulta_automatica": bool(m and m.consulta_automatica),
                 "terceiros_consomem": m.terceiros_consomem if m else "NAO_INFORMADO",
                 "version": m.version if m else 0, "credencial": _cred_out(m, hoje) if orgao == "CBS" else None,
+                "conexao_real": _conexao_real_out(m) if orgao == "CBS" and amb != "mock" else None,
                 # IBS nesta versão: só importação de arquivo (exige módulo habilitado e vínculo ativo).
                 "importacao_arquivo": orgao == "IBS" and not [b for b in bl if b["code"] in (
                     "MODULO_DESABILITADO", "VINCULO_RAIZ_AUSENTE", "VINCULO_RAIZ_PENDENTE", "WORKSPACE_INATIVO",
@@ -292,8 +315,7 @@ def config_out(s: Session, c: Company, conector: dict | None, now: datetime) -> 
                 # Só se o cofre tem chave (nunca o identificador nem a chave): o estado basta para a tela explicar.
                 "cofre_disponivel": bool((conector.get("cofre") or {}).get("disponivel"))},
             "funcoes_desabilitadas": FUNCOES_DESABILITADAS, "portal_credencial": PORTAL,
-            "aviso": "A integração real com os órgãos está bloqueada nesta versão: só o governo SIMULADO (ambiente "
-                     "Simulação) responde. Nada aqui é apuração oficial."}
+            "aviso": AVISO}
 
 
 # ------------------------------------------------------------------------------------------- rotas do workspace
@@ -347,7 +369,7 @@ def put_modulo(company_id: str, orgao: Literal["CBS", "IBS"], ambiente: Literal[
         audit(s, now, "apuracao.modulo_alterado", actor_id=acc.user.id, company_id=c.id, target_type="apuracao_modulo",
               target_id=f"{orgao}:{ambiente}", trace_id=trace_id_for(request),
               details={"orgao": orgao, "ambiente": ambiente, "de": antes, "para": depois,
-                       "consulta_real_ligada": False})
+                       "conexao_real_ativa": m.conexao_real_ativada_em is not None})
         s.commit()
     return config_out(s, c, situacao_conector(request), ctx(request).clock.now())
 
@@ -496,6 +518,9 @@ def testar_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal[
         raise ProblemError(409, "CREDENCIAL_AUSENTE", "Nenhuma credencial cadastrada neste ambiente: nada a testar.")
     if m.credencial_raiz != raiz:
         raise ProblemError(409, "CREDENCIAL_DE_OUTRA_RAIZ", "Credencial cifrada para outra raiz: cadastre de novo.")
+    if ambiente != "mock" and m.conexao_real_ativada_em is None:
+        raise ProblemError(409, "CONEXAO_REAL_DESATIVADA", "O teste fala com a Receita Federal: ative antes a conexão "
+                                                           "real deste workspace neste ambiente. Nada foi enviado.")
     envelope, impressao = m.credencial_envelope, m.credencial_impressao
     s.rollback()  # não segura o registro durante a chamada ao conector
     http = _conector(request)
@@ -547,7 +572,8 @@ def testar_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal[
     if resultado is None:
         if r.status_code == 503 and d.get("code") == "CONECTOR_BLOQUEADO":
             raise ProblemError(409, "TESTE_BLOQUEADO", "Teste indisponível neste ambiente: a integração real com a "
-                               "Receita Federal está bloqueada nesta versão. Nada foi enviado.",
+                               "Receita Federal não está liberada nesta instalação para este ambiente. Nada foi "
+                               "enviado.",
                                errors=[{"code": e.get("code"), "message": e.get("message")}
                                        for e in d.get("errors") or [] if isinstance(e, dict)])
         if r.status_code == 429 or http_orgao == 429:
@@ -561,6 +587,67 @@ def testar_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal[
     return {"resultado": resultado, "mensagem": mensagem, "codigo": codigo, "em": now,
             "token_reaproveitado": bool(d.get("token_reaproveitado")), "token_obtido_em": d.get("token_obtido_em"),
             "config": config_out(s, c, situacao_conector(request), now)}
+
+
+class ConexaoRealIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ativar: bool
+    confirmation_cnpj_raiz: str | None = Field(None, pattern=r"^[0-9A-Z]{8}$",
+                                               description="Ativar: repete a raiz do CNPJ do workspace.")
+    confirmation_ambiente: Literal["restricted", "production"] | None = Field(
+        None, description="Ativar: repete o ambiente (o mesmo da rota).")
+    version: int = Field(ge=0, description="Versão lida do módulo (ativar). Divergente = 409.")
+
+
+@router.put("/companies/{company_id}/apuracao/modulos/{orgao}/{ambiente}/conexao-real", responses=ERRS,
+            summary="Ativa/desativa a conexão REAL com a Receita Federal (CBS: teste de autenticação e consultas de "
+                    "débitos e créditos) neste workspace e ambiente. Não consulta nada ao ativar.")
+def put_conexao_real(company_id: str, orgao: Literal["CBS"], ambiente: Literal["restricted", "production"],
+                     body: ConexaoRealIn, request: Request, acc: CompanyAccess = Depends(ADMIN_CREDENCIAL),
+                     s: Session = Depends(db_session)) -> dict:
+    """Ativar exige: confirmação da raiz e do ambiente, versão lida e a consulta automática DESLIGADA (a primeira
+    consulta real é sempre pedida por alguém). Desativar vale na hora e sempre é aceito: o worker relê a configuração
+    a cada passo e não envia mais nada (tíquetes em andamento deixam de ser acompanhados e podem virar lacuna)."""
+    from .seed import DEMO_CNPJS  # noqa: PLC0415
+
+    c = s.get(Company, acc.company.id, with_for_update=True)
+    now = ctx(request).clock.now()
+    m = _modulo(s, c.id, orgao, ambiente, lock=True)
+    ativa = m is not None and m.conexao_real_ativada_em is not None
+    if body.ativar:
+        if c.cnpj in DEMO_CNPJS:
+            raise ProblemError(422, "DEMO_COMPANY_OFFICIAL_BLOCKED", "Empresa de demonstração não usa ambientes "
+                                                                     "oficiais.")
+        if body.confirmation_cnpj_raiz != raiz_de(c.cnpj) or body.confirmation_ambiente != ambiente:
+            raise ProblemError(409, "CONFIRMACAO_DIVERGENTE", "Confirme a raiz do CNPJ deste workspace e o ambiente. "
+                                                              "Nada foi alterado.")
+        if body.version != (m.version if m else 0):
+            raise ProblemError(409, "VERSION_CONFLICT", "O módulo foi alterado em outra sessão. Recarregue e revise. "
+                                                        "Nada foi alterado.")
+        if m is not None and m.consulta_automatica:
+            raise ProblemError(409, "CONSULTA_AUTOMATICA_LIGADA", "Desligue a consulta automática antes de ativar a "
+                                                                  "conexão real: a primeira consulta real deve ser "
+                                                                  "pedida na tela. Nada foi alterado.")
+        if ativa:
+            return config_out(s, c, situacao_conector(request), now)
+        if m is None:
+            m = ApuracaoModulo(company_id=c.id, orgao=orgao, ambiente=ambiente, version=0, created_at=now,
+                               updated_at=now)
+            s.add(m)
+        m.conexao_real_ativada_em, m.conexao_real_ativada_por = now, acc.user.id
+    else:
+        if not ativa:
+            return config_out(s, c, situacao_conector(request), now)
+        m.conexao_real_ativada_em = m.conexao_real_ativada_por = None
+    m.version = (m.version or 0) + 1
+    m.updated_by, m.updated_at = acc.user.id, now
+    audit(s, now, "apuracao.conexao_real_" + ("ativada" if body.ativar else "desativada"), actor_id=acc.user.id,
+          company_id=c.id, target_type="apuracao_modulo", target_id=f"{orgao}:{ambiente}",
+          trace_id=trace_id_for(request),
+          details={"orgao": orgao, "ambiente": ambiente, "cnpj_raiz": raiz_de(c.cnpj), "consulta_iniciada": False,
+                   "consulta_automatica": bool(m.consulta_automatica)})
+    s.commit()
+    return config_out(s, c, situacao_conector(request), now)
 
 
 @router.delete("/companies/{company_id}/apuracao/modulos/{orgao}/{ambiente}/credencial", responses=ERRS,

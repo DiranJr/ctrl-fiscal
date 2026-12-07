@@ -2,8 +2,9 @@
 
 Módulos isolados por órgão (CBS/RFB e IBS/CGIBS). Sem banco: credenciais chegam como envelope cifrado (guardado pelo
 core) e só abrem aqui, com o mesmo dono (empresa, órgão, ambiente, raiz). Token, credencial e URL assinada nunca saem
-deste serviço nem vão para log. Nesta versão os provedores REAIS estão bloqueados em código; o ambiente "mock" usa o
-governo simulado quando habilitado (testes/desenvolvimento).
+deste serviço nem vão para log. CBS real: só em produção, só débitos e créditos, só com o ambiente liberado na
+instalação (APURACAO_CBS_REAL_AMBIENTES) e pela saída apuracao-saida; quem chama (core/worker) confere antes a ativação
+do workspace. IBS real: bloqueado em código. O ambiente "mock" usa o governo simulado quando habilitado (testes).
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from ctrl_common.service_auth import ServiceAuthenticator
 from ctrl_common.web import BodySizeLimitMiddleware, TraceMiddleware
 
 from . import credencial as cred_mod
-from .modulos.base import ErroOrgao, ModuloBloqueado, ResultadoIncerto
+from .modulos.base import ErroOrgao, ModuloBloqueado, NaoEnviado, ResultadoIncerto
 from .modulos.cbs import contrato as cbs_contrato
 from .modulos.cbs.real import ProvedorCbsReal
 from .modulos.cbs.simulado import GovernoCbsSimulado, ProvedorCbsSimulado
@@ -71,8 +72,9 @@ class CbsTiqueteIn(EnvelopeIn):
 
 
 def create_app(settings: ConectorSettings, clock: Clock | None = None,
-               governo_cbs: GovernoCbsSimulado | None = None) -> FastAPI:
-    """governo_cbs: governo simulado injetado pelos testes (só vale com simulado_habilitado)."""
+               governo_cbs: GovernoCbsSimulado | None = None, transporte_rfb=None) -> FastAPI:  # noqa: ANN001
+    """governo_cbs: governo simulado injetado pelos testes (só vale com simulado_habilitado).
+    transporte_rfb: httpx.BaseTransport do servidor SIMULADO da Receita (só testes do provedor real)."""
     settings.validate()
     clock = clock or SystemClock()
     cofre = Cofre(settings.chaves_cofre, settings.chave_atual)
@@ -83,6 +85,11 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
     app = FastAPI(title="CTRL Fiscal — conector da apuração assistida (interno)", version="0.1.0",
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.simulado_cbs = simulado_cbs
+    # Um provedor real por ambiente, para a vida do processo: o cache de tokens (limite de 2 por hora) mora nele.
+    reais_cbs = {a: ProvedorCbsReal(a, clock, habilitados=settings.cbs_real_ambientes, saida_url=settings.saida_url,
+                                    hosts_download=settings.hosts_download, transporte=transporte_rfb)
+                 for a in ("restricted", "production")}
+    app.state.reais_cbs = reais_cbs
     install_problem_handlers(app)
     app.add_middleware(BodySizeLimitMiddleware, default_limit=16 * 1024)
     app.add_middleware(TraceMiddleware)
@@ -92,7 +99,7 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
             if simulado_cbs is None:
                 raise ModuloBloqueado("SIMULACAO_DESLIGADA", ["Governo simulado desligado neste ambiente de execução."])
             return simulado_cbs
-        return ProvedorCbsReal(ambiente)
+        return reais_cbs[ambiente]
 
     def abrir(body: EnvelopeIn) -> cred_mod.Credencial:
         try:
@@ -109,6 +116,10 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
         except ModuloBloqueado as exc:
             raise ProblemError(503, "CONECTOR_BLOQUEADO", "Integração com o órgão bloqueada.",
                                errors=[{"code": exc.codigo, "message": m} for m in exc.motivos]) from None
+        except NaoEnviado as exc:
+            raise ProblemError(503, "NAO_ENVIADO", "Nada foi enviado ao órgão.",
+                               errors=[{"code": exc.codigo, "message": exc.mensagem[:300],
+                                        **({"field": f"http_{exc.status}"} if exc.status else {})}]) from None
         except ResultadoIncerto:
             raise ProblemError(504, "RESULTADO_INCERTO",
                                "O órgão pode ter aceitado o pedido sem responder: não repita às cegas.") from None
@@ -131,13 +142,21 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
     @app.get("/internal/v1/modulos")
     def modulos(request: Request) -> dict:
         auth.authenticate(request, "modulos:read")
+        def cbs(a: str) -> dict:
+            mot = (cbs_contrato.bloqueios_reais(a) if a == "mock" else reais_cbs[a].motivos())
+            return {"real_bloqueado": bool(mot), "motivos": [m for _, m in mot],
+                    "bloqueios": [{"code": c, "message": m} for c, m in mot],
+                    "apis_reais": list(cbs_contrato.APIS_LIBERADAS) if not mot else [],
+                    "simulado": a == "mock" and simulado_cbs is not None}
+
         return {"orgaos": [
             {"orgao": "CBS", "contrato": cbs_contrato.CONTRATO, "documentos": list(cbs_contrato.DOCUMENTOS),
-             "ambientes": {a: {"real_bloqueado": True, "motivos": cbs_contrato.bloqueios_reais(a),
-                               "simulado": a == "mock" and simulado_cbs is not None}
-                           for a in ("mock", "restricted", "production")}},
+             "ambientes": {a: cbs(a) for a in ("mock", "restricted", "production")}},
             {"orgao": "IBS", "contrato": ibs_contrato.CONTRATO, "documentos": list(ibs_contrato.DOCUMENTOS),
-             "ambientes": {a: {"real_bloqueado": True, "motivos": ibs_contrato.bloqueios_reais(a), "simulado": False}
+             "ambientes": {a: {"real_bloqueado": True, "motivos": ibs_contrato.bloqueios_reais(a),
+                               "bloqueios": [{"code": "CONTRATO_NAO_CONFIRMADO", "message": m}
+                                             for m in ibs_contrato.bloqueios_reais(a)],
+                               "apis_reais": [], "simulado": False}
                            for a in ("mock", "restricted", "production")}},
         ], "cofre": {"disponivel": cofre.disponivel, "chave_atual": cofre.atual}}
 
@@ -179,7 +198,7 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
         exigir_cbs(body)
         prov = chamar(provedor_cbs, body.ambiente)
         if not prov.simulado:
-            chamar(prov.testar_autenticacao, None)  # bloqueado antes de abrir a credencial
+            chamar(prov.exigir_liberado)  # bloqueado antes de abrir a credencial
         r = chamar(prov.testar_autenticacao, abrir(body))
         return {"autenticado": bool(r.get("autenticado")), "token_reaproveitado": bool(r.get("token_reaproveitado")),
                 "token_valido_ate": r.get("token_valido_ate"), "token_obtido_em": r.get("token_obtido_em"),
@@ -192,7 +211,7 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
         exigir_cbs(body)
         prov = chamar(provedor_cbs, body.ambiente)
         if not prov.simulado:
-            chamar(prov.solicitar, None, body.api, body.cnpj_raiz)  # bloqueado antes de abrir a credencial
+            chamar(prov.exigir_liberado, body.api)  # bloqueado antes de abrir a credencial
         r = chamar(prov.solicitar, abrir(body), body.api, body.cnpj_raiz)
         return {"tiquete": r["tiqueteSolicitacao"], "tea_segundos": r.get("tEASegundos"), "contrato": cbs_contrato.CONTRATO,
                 "simulado": prov.simulado}
@@ -203,7 +222,7 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
         exigir_cbs(body)
         prov = chamar(provedor_cbs, body.ambiente)
         if not prov.simulado:
-            chamar(prov.situacao, None, body.tiquete)
+            chamar(prov.exigir_liberado)
         r = chamar(prov.situacao, abrir(body), body.tiquete)
         return {"tiquete": body.tiquete, "situacao": r["situacao"], "codigo_erro": r.get("codigoErro"),
                 "mensagem_erro": r.get("mensagemErro"), "simulado": prov.simulado}
@@ -215,7 +234,7 @@ def create_app(settings: ConectorSettings, clock: Clock | None = None,
         exigir_cbs(body)
         prov = chamar(provedor_cbs, body.ambiente)
         if not prov.simulado:
-            chamar(prov.baixar, None, body.tiquete)
+            chamar(prov.exigir_liberado)
         dados = chamar(prov.baixar, abrir(body), body.tiquete)
         return Response(dados, media_type="application/json",
                         headers={"X-Arquivo-Sha256": hashlib.sha256(dados).hexdigest(),

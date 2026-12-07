@@ -272,6 +272,10 @@ class ApuracaoModulo(Base):
     credencial_validacao_codigo: Mapped[str | None] = mapped_column(String(60), nullable=True)
     credencial_validacao_mensagem: Mapped[str | None] = mapped_column(String(300), nullable=True)
     credencial_validacao_impressao: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Migração 0010: conexão REAL com o órgão ativada explicitamente (quem e quando). Vazio = desativada (padrão).
+    # Só vale fora do ambiente Simulação e soma-se às travas da instalação (conector) e do vínculo/credencial.
+    conexao_real_ativada_em: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    conexao_real_ativada_por: Mapped[str | None] = mapped_column(String(36), nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())

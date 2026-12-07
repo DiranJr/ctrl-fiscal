@@ -172,11 +172,14 @@ def test_modulos_reais_bloqueados_em_todos_os_ambientes(conector):
     for orgao in ("CBS", "IBS"):
         for amb, info in por[orgao]["ambientes"].items():
             assert info["real_bloqueado"] is True and info["motivos"], (orgao, amb)
-    motivos_cbs = " ".join(por["CBS"]["ambientes"]["production"]["motivos"])
-    assert "token" in motivos_cbs.lower() and "ERP" in motivos_cbs  # pendência de outros consumidores registrada
+    # sem liberação da instalação (APURACAO_CBS_REAL_AMBIENTES) e sem saída de rede, a produção não opera
+    codigos = {b["code"] for b in por["CBS"]["ambientes"]["production"]["bloqueios"]}
+    assert codigos == {"REAL_DESLIGADO_NA_INSTALACAO", "SAIDA_NAO_CONFIGURADA"}
+    assert {b["code"] for b in por["CBS"]["ambientes"]["restricted"]["bloqueios"]} == {"CONTRATO_NAO_CONFIRMADO"}
     assert por["CBS"]["ambientes"]["mock"]["simulado"] is True
     assert por["CBS"]["ambientes"]["restricted"]["simulado"] is False
-    assert cbs_contrato.TOKEN_FORMATO_CONFIRMADO is False and cbs_contrato.BASE_PRODUCAO_RESTRITA is None
+    # autenticação confirmada (Receita Integra v1.4 + exemplo oficial); produção restrita continua sem endereço
+    assert cbs_contrato.TOKEN_FORMATO_CONFIRMADO is True and cbs_contrato.BASE_PRODUCAO_RESTRITA is None
     assert ibs_contrato.BASE_URL is None and ibs_contrato.OBTER_ARQUIVO_ESPECIFICADO is False
 
 
@@ -190,14 +193,24 @@ def test_conector_real_bloqueia_antes_de_abrir_credencial(conector, governo, amb
             r = conector.post(f"/internal/v1/cbs/{rota}", headers=WORKER, json={**dono, "envelope": envelope, **extra})
             assert r.status_code == 503, r.text
             assert r.json()["code"] == "CONECTOR_BLOQUEADO"
-            assert all(e["code"] == "CONTRATO_NAO_CONFIRMADO" for e in r.json()["errors"])
+            esperado = "CONTRATO_NAO_CONFIRMADO" if ambiente == "restricted" else "REAL_DESLIGADO_NA_INSTALACAO"
+            assert r.json()["errors"][0]["code"] == esperado
     assert sum(governo.chamadas.values()) == 0
 
 
-def test_provedores_reais_nao_tem_caminho_de_rede():
-    for metodo, args in (("solicitar", (None, "debitos", RAIZ)), ("situacao", (None, "t")), ("baixar", (None, "t"))):
-        with pytest.raises(ModuloBloqueado):
-            getattr(ProvedorCbsReal("production"), metodo)(*args)
+def test_provedor_real_sem_liberacao_da_instalacao_nao_sai(relogio):
+    import httpx
+
+    def proibido(req):  # noqa: ANN001, ANN202
+        raise AssertionError(f"tentou sair para a rede: {req.url.host}")
+
+    for hab in (frozenset(), frozenset({"production"})):
+        prov = ProvedorCbsReal("production", relogio, habilitados=hab, saida_url=None)
+        prov._api = prov._arquivos = httpx.Client(transport=httpx.MockTransport(proibido))
+        for metodo, args in (("solicitar", (None, "debitos", RAIZ)), ("situacao", (None, "t")),
+                             ("baixar", (None, "t")), ("testar_autenticacao", (None,))):
+            with pytest.raises(ModuloBloqueado):
+                getattr(prov, metodo)(*args)
     assert cbs_contrato.bloqueios_reais("mock")  # nem o "mock" libera o real
 
 

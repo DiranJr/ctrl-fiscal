@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from conftest import AuthHeaders
 from test_apuracao import (  # noqa: F401  (fixtures)
     CID,
+    _ativar_real,
     SEGREDO,
     F,
     P,
@@ -267,7 +268,10 @@ def test_ambiente_real_teste_bloqueado_sem_chamar_o_orgao(ap):
     gov = ap["gov"]
     _habilitar(ap, amb="restricted")
     _credencial(ap, "restricted")
-    r = _testar(ap, "restricted")
+    r = _testar(ap, "restricted")  # workspace sem conexão real ativada: nem chama o conector
+    assert r.status_code == 409 and r.json()["code"] == "CONEXAO_REAL_DESATIVADA"
+    assert _ativar_real(ap, "restricted").status_code == 200
+    r = _testar(ap, "restricted")  # ativada, mas a produção restrita não tem endereço publicado
     assert r.status_code == 409 and r.json()["code"] == "TESTE_BLOQUEADO"
     assert gov.chamadas["token"] == 0
     assert _cred(ap, "restricted")["validacao"] is None
