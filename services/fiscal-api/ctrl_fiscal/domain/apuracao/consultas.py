@@ -26,7 +26,16 @@ from ...models import ApuracaoCota, ApuracaoSolicitacao
 from ..common import DomainError, audit
 from ..leases import lease_free, try_acquire
 from . import cbs
-from .comum import APIS_CBS, APIS_CONSULTA, APIS_SO_SIMULADAS, COTA_POR_API_DIA, LIMITE_PROCESSAMENTO_MIN, VALIDADE_ARQUIVO_HORAS, dia_sp
+from .comum import (
+    APIS_CBS,
+    APIS_CONSULTA,
+    APIS_SO_SIMULADAS,
+    COTA_POR_API_DIA,
+    LIMITE_PROCESSAMENTO_MIN,
+    SP,
+    VALIDADE_ARQUIVO_HORAS,
+    dia_sp,
+)
 
 log = logging.getLogger("ctrl.apuracao")
 ATIVOS = ("AGENDADA", "AGUARDANDO", "BAIXANDO")
@@ -126,14 +135,37 @@ def _dono(sol: ApuracaoSolicitacao) -> dict:
     return {"company_id": sol.company_id, "orgao": "CBS", "ambiente": sol.ambiente, "cnpj_raiz": sol.cnpj_raiz}
 
 
-def _prefixo_http(e: ApuracaoErro) -> str:
-    """Status HTTP do ÓRGÃO (não do conector), para distinguir recusa de autenticação/autorização (401/403) de limite
-    ou falha: "[HTTP 401] ". Vazio quando o órgão não respondeu."""
+def _http_orgao(e: ApuracaoErro) -> int | None:
+    """Status HTTP do ÓRGÃO (campo http_NNN que o conector repassa). O e.status é o do CONECTOR (424/429/502/503...),
+    nunca o da Receita: decisões sobre a resposta do órgão usam este valor."""
     for d in e.detalhes:
         campo = str(d.get("field") or "") if isinstance(d, dict) else ""
         if campo.startswith("http_") and campo[5:].isdigit():
-            return f"[HTTP {campo[5:]}] "
-    return ""
+            return int(campo[5:])
+    return None
+
+
+def _prefixo_http(e: ApuracaoErro) -> str:
+    """"[HTTP 401] " para distinguir recusa de autenticação/autorização (401/403) de limite ou falha. Vazio quando o
+    órgão não respondeu."""
+    st = _http_orgao(e)
+    return f"[HTTP {st}] " if st is not None else ""
+
+
+def _codigo_orgao(e: ApuracaoErro) -> str:
+    return str(next((d.get("code") for d in e.detalhes if isinstance(d, dict) and d.get("code")), e.codigo))[:60]
+
+
+# Situação do tíquete: só estas respostas do órgão encerram o acompanhamento (tíquete inválido/inexistente). As demais
+# (401/403 depois da renovação do token, 429, 5xx, respostas de gateway sem corpo) seguem conferindo o MESMO tíquete
+# até o prazo documentado: conferir não gasta cota nem reenvia a solicitação.
+HTTP_ENCERRA_SITUACAO = (400, 404)
+
+
+def _aguardando(e: ApuracaoErro, quando: datetime, oque: str) -> str:
+    texto = _msg_erro(e) or e.codigo
+    return (f"{_prefixo_http(e)}{_codigo_orgao(e)}: {texto} Nova tentativa ({oque} do mesmo tíquete, sem nova "
+            f"solicitação) às {quando.astimezone(SP).strftime('%d/%m %H:%M')}.")[:500]
 
 
 def conexao(s: Session, company_id: str, ambiente: str, credencial_desde: datetime | None) -> dict:
@@ -340,16 +372,20 @@ def _verificar(sessions, clock, owner, sid, token, conector, core) -> str:  # no
     try:
         r = conector.cbs_situacao(dono, alvo.envelope, tiq)
     except ApuracaoErro as e:
-        if e.enviado is True and e.status in (400, 401, 404):
-            return _final(sessions, clock, sid, token, owner, "ERRO", e.codigo, _msg_erro(e))
-        return _reagendar(sessions, sid, token, owner, espera, verificacoes=v + 1, mensagem=_msg_erro(e) or e.codigo)
+        if e.enviado is True and _http_orgao(e) in HTTP_ENCERRA_SITUACAO:
+            return _final(sessions, clock, sid, token, owner, "ERRO", _codigo_orgao(e),
+                          _prefixo_http(e) + _msg_erro(e))
+        return _reagendar(sessions, sid, token, owner, espera, verificacoes=v + 1,
+                          codigo=_codigo_orgao(e) if e.enviado is True else None,
+                          mensagem=_aguardando(e, espera, "situação"))
     sit = r.get("situacao")
     if sit == "CONCLUIDA":
         with sessions() as s, s.begin():
             sol = _travar(s, sid, token, owner)
             if sol is None:
                 return "LOST_LEASE"
-            sol.status, sol.concluido_em, sol.verificacoes, sol.mensagem = "BAIXANDO", now, v + 1, None
+            # sem resíduo de falha passageira (ex.: HTTP 500 numa verificação anterior do mesmo tíquete)
+            sol.status, sol.concluido_em, sol.verificacoes, sol.codigo, sol.mensagem = "BAIXANDO", now, v + 1, None, None
         return "BAIXANDO"
     if sit in ("ERRO", "EXPIRADA"):
         return _final(sessions, clock, sid, token, owner, "ERRO" if sit == "ERRO" else "EXPIRADA",
@@ -375,7 +411,9 @@ def _baixar(sessions, clock, owner, sid, token, conector, core, apos_download) -
     try:
         dados, meta = conector.cbs_arquivo(dono, alvo.envelope, tiq)
     except ApuracaoErro as e:
-        return _reagendar(sessions, sid, token, owner, espera, verificacoes=v + 1, mensagem=_msg_erro(e) or e.codigo)
+        return _reagendar(sessions, sid, token, owner, espera, verificacoes=v + 1,
+                          codigo=_codigo_orgao(e) if e.enviado is True else None,
+                          mensagem=_aguardando(e, espera, "download"))
     if meta.get("sha256") and meta["sha256"] != hashlib.sha256(dados).hexdigest():
         return _reagendar(sessions, sid, token, owner, espera, verificacoes=v + 1,
                           mensagem="Arquivo recebido corrompido (sha256 divergente); será baixado de novo.")
@@ -393,6 +431,7 @@ def _baixar(sessions, clock, owner, sid, token, conector, core, apos_download) -
             _finalizar(s, sol, "ERRO", clock.now(), erro.get("code", "ARQUIVO_REJEITADO"),
                        "Arquivo guardado, mas rejeitado: " + str(erro.get("message", "")))
             return "ERRO"
+        sol.codigo = sol.mensagem = None  # falhas passageiras do download não ficam numa consulta concluída
         _finalizar(s, sol, "CONCLUIDA", clock.now(), None, None)
         return "CONCLUIDA"
 

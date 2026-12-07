@@ -43,6 +43,51 @@ MAX_ERROS = 200
 LISTA = {"debitos": "debitos", "creditos": "creditos"}
 
 
+DIGITOS = "0123456789"
+
+
+def raiz_do_ni(v: object) -> str | None:
+    """Raiz (8 dígitos) designada pelo campo `ni` do arquivo, ou None quando ele não designa raiz alguma.
+
+    Contrato (débitos e créditos v1.3): `ni` é texto de 8 dígitos, "Ni base do contribuinte" (o exemplo oficial traz
+    zeros à esquerda: "00409834"). Também são lidas, sem mudar a regra de identidade, as formas que designam a MESMA
+    base sem ambiguidade: número inteiro (zeros à esquerda perdidos), CNPJ completo de 14 dígitos (a base são os 8
+    primeiros) e texto com a pontuação do CNPJ, com ou sem espaços nas pontas. A raiz obtida ainda precisa ser IGUAL
+    à do workspace; o `niConsumidor` (quem detém a credencial, que pode ser um terceiro) nunca é usado para isso."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        if 0 <= v < 10**8:
+            return str(v).zfill(8)
+        if 10**8 <= v < 10**14:
+            return str(v).zfill(14)[:8]
+        return None
+    if isinstance(v, str):
+        v = v.strip()
+    if isinstance(v, str) and v and all(ch in DIGITOS or ch in ".-/" for ch in v):
+        d = "".join(ch for ch in v if ch in DIGITOS)
+        if len(d) == 8:
+            return d
+        if len(d) == 14:
+            return d[:8]
+    return None
+
+
+def forma(v: object) -> str:
+    """Como um campo veio, sem o valor (para mensagens e diagnóstico)."""
+    if v is None:
+        return "ausente"
+    if isinstance(v, bool):
+        return "booleano"
+    if isinstance(v, int):
+        return f"número com {len(str(abs(v)))} algarismos"
+    if isinstance(v, str):
+        n = sum(1 for ch in v if ch in DIGITOS)
+        return (f"texto de {len(v)} dígitos" if n == len(v)
+                else f"texto de {len(v)} caracteres ({n} dígitos)")
+    return {"dict": "objeto", "list": "lista", "float": "número decimal"}.get(type(v).__name__, type(v).__name__)
+
+
 def _pa(v: object) -> str:
     if not isinstance(v, str) or len(v) != 7 or v[2] != "/" or not (v[:2] + v[3:]).isdigit():
         raise RegistroInvalido("pa: formato MM/AAAA esperado.")
@@ -141,6 +186,15 @@ def integrar(s: Session, *, company_id: str, ambiente: str, raiz: str, api: str,
                           contrato=CONTRATO_CBS, status="PROCESSADO", enviado_por=enviado_por, recebido_em=now)
     s.add(arq)
     s.flush()
+    return tratar(s, arq, dados, company_id=company_id, ambiente=ambiente, raiz=raiz, api=api, now=now,
+                  tiquete=tiquete)
+
+
+def tratar(s: Session, arq: ApuracaoArquivo, dados: bytes, *, company_id: str, ambiente: str, raiz: str, api: str,
+           now: datetime, tiquete: str | None = None) -> ApuracaoArquivo:
+    """Valida o cabeçalho e trata os registros de um arquivo JÁ guardado (bruto e registro em apuracao_arquivos).
+    Usado no recebimento e no reprocessamento do MESMO arquivo (reprocessar.py): a regra da raiz é a mesma."""
+    detalhe: dict | None = None
     try:
         corpo = ler_json(dados)
         if not isinstance(corpo, dict):
@@ -148,15 +202,21 @@ def integrar(s: Session, *, company_id: str, ambiente: str, raiz: str, api: str,
         for campo in ("tiqueteSolicitacao", "ni", "niConsumidor", "geradoEm", "apuracao"):
             if campo not in corpo:
                 raise ArquivoInvalido("ESTRUTURA_INVALIDA", f"Campo obrigatório ausente: {campo}.")
-        if corpo["ni"] != raiz:
-            raise ArquivoInvalido("NI_DIVERGENTE", "O arquivo é de outra raiz de CNPJ: nada foi tratado.")
+        designada = raiz_do_ni(corpo["ni"])
+        if designada != raiz:
+            detalhe = {"ni_forma": forma(corpo["ni"]), "ni_designa_raiz": designada is not None}
+            raise ArquivoInvalido("NI_DIVERGENTE", "O arquivo é de outra raiz de CNPJ: nada foi tratado. "
+                                  + (f"O campo ni veio como {detalhe['ni_forma']} e designa outra raiz."
+                                     if designada is not None else
+                                     f"O campo ni veio como {detalhe['ni_forma']}, que não designa uma raiz de CNPJ."))
         if tiquete is not None and corpo["tiqueteSolicitacao"] != tiquete:
             raise ArquivoInvalido("TIQUETE_DIVERGENTE", "O arquivo não corresponde ao tíquete da solicitação.")
         if not isinstance(corpo["apuracao"], list):
             raise ArquivoInvalido("ESTRUTURA_INVALIDA", "apuracao: lista esperada.")
         arq.gerado_em = str(corpo["geradoEm"])[:40]
     except ArquivoInvalido as exc:
-        arq.status, arq.erros = "REJEITADO", [{"code": exc.codigo, "message": exc.mensagem}]
+        erro = {"code": exc.codigo, "message": exc.mensagem}
+        arq.status, arq.erros = "REJEITADO", [{**erro, "detalhe": detalhe} if detalhe else erro]
         arq.resumo = {"registros": 0}
         return arq
     if api in pagamentos_d.APIS_PAGAMENTO:

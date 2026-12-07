@@ -85,6 +85,15 @@ def _erro_do_corpo(r: httpx.Response) -> tuple[str, str]:
     return str(codigo)[:60], str(msg)[:300]
 
 
+def _registrar(oque: str, r: httpx.Response, codigo: str | None = None) -> None:
+    """Uma linha por resposta da Receita: operação, status HTTP e código do erro. Nunca URL, tíquete, token,
+    credencial nem corpo (o diagnóstico de uma falha depende do status, que o worker também recebe em http_NNN)."""
+    if r.status_code in (200, 201):
+        log.info("cbs %s: HTTP %s", oque, r.status_code)
+    else:
+        log.warning("cbs %s: HTTP %s %s", oque, r.status_code, (codigo or "")[:60])
+
+
 def _json(r: httpx.Response, oque: str) -> dict:
     if len(r.content) > LIMITE_RESPOSTA_API_BYTES:
         raise ErroOrgao(502, "RESPOSTA_GRANDE_DEMAIS", f"Resposta de {oque} acima do esperado.")
@@ -143,7 +152,9 @@ class ProvedorCbsReal:
             raise ErroOrgao(504, "TOKEN_SEM_RESPOSTA", "O serviço de token não respondeu a tempo.") from None
         if r.status_code != 200:
             codigo, msg = _erro_do_corpo(r)
+            _registrar("token", r, codigo)
             raise ErroOrgao(r.status_code, codigo, msg or "Pedido de token recusado.")
+        _registrar("token", r)
         d = _json(r, "token")
         tok, tipo, expira = d.get("access_token"), d.get("token_type"), d.get("expires_in")
         if not isinstance(tok, str) or not tok or (tipo is not None and str(tipo).lower() != "bearer"):
@@ -190,6 +201,7 @@ class ProvedorCbsReal:
             except httpx.HTTPError:
                 raise ResultadoIncerto("sem resposta depois do envio") from None
             if r.status_code in (200, 201):
+                _registrar(f"solicitação de {api}", r)
                 try:
                     d = _json(r, "solicitação")
                 except ErroOrgao:
@@ -201,6 +213,7 @@ class ProvedorCbsReal:
                 tea = tea if isinstance(tea, int) and tea >= 0 else None  # -1 = sem estimativa
                 return {"tiqueteSolicitacao": tiq, "tEASegundos": tea}
             codigo, msg = _erro_do_corpo(r)
+            _registrar(f"solicitação de {api}", r, codigo)
             raise ErroOrgao(r.status_code, codigo, msg)
 
         try:
@@ -229,7 +242,9 @@ class ProvedorCbsReal:
             r = self._get(url, token, "situação")
             if r.status_code != 200:
                 codigo, msg = _erro_do_corpo(r)
+                _registrar("situação", r, codigo)
                 raise ErroOrgao(r.status_code, codigo, msg)
+            _registrar("situação", r)
             d = _json(r, "situação")
             sit = d.get("situacao")
             if sit not in contrato.SITUACOES:
@@ -251,7 +266,9 @@ class ProvedorCbsReal:
             r = self._get(url, token, "link de download")
             if r.status_code != 200:
                 codigo, msg = _erro_do_corpo(r)
+                _registrar("link de download", r, codigo)
                 raise ErroOrgao(r.status_code, codigo, msg)
+            _registrar("link de download", r)
             d = _json(r, "link de download")
             assinada = d.get("urlAssinada")
             if not isinstance(assinada, str) or not assinada:
@@ -289,6 +306,7 @@ class ProvedorCbsReal:
                 pass  # data ilegível: o storage recusa se tiver expirado
         try:
             with self._arquivos.stream("GET", assinada) as r:  # sem Authorization, sem cabeçalhos de autenticação
+                _registrar("arquivo", r, f"ARQUIVO_HTTP_{r.status_code}")
                 if r.status_code != 200:
                     raise ErroOrgao(r.status_code, f"ARQUIVO_HTTP_{r.status_code}",
                                     "O armazenamento recusou o download do arquivo.")

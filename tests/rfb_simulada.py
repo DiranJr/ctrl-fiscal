@@ -45,6 +45,9 @@ class ReceitaSimulada:
         self.redirecionar_arquivo = False
         self.link_extra: dict = {}  # sobrescreve campos da resposta do /download (testes)
         self.tea: int | None = None  # sobrescreve tEASegundos
+        # respostas forçadas da situação, na ordem: (status, dict JSON | bytes sem JSON, como um gateway)
+        self.situacao_forcada: list[tuple[int, dict | bytes]] = []
+        self.transformar_arquivo = None  # função dict -> dict aplicada ao JSON do arquivo baixado
         self._trava = threading.Lock()
 
     # ------------------------------------------------------------------ HTTP genérico
@@ -105,6 +108,11 @@ class ReceitaSimulada:
                     r["tEASegundos"] = self.tea
                 return _json(201, r)
             m = re.fullmatch(r"situacao/([A-Za-z0-9._-]+)", resto)
+            if m and metodo == "GET" and self.situacao_forcada:
+                st, corpo_forcado = self.situacao_forcada.pop(0)
+                if isinstance(corpo_forcado, bytes):
+                    return st, {"content-type": "text/html"}, corpo_forcado
+                return _json(st, corpo_forcado)
             if m and metodo == "GET":
                 r = self.gov.situacao(token, m.group(1))
                 r.pop("tiqueteSolicitacao", None)
@@ -126,7 +134,10 @@ class ReceitaSimulada:
         if self.redirecionar_arquivo:
             return 302, {"location": "https://outro.exemplo.invalid/roubado"}, b""
         try:
-            return 200, {"content-type": "application/json"}, self.gov.buscar_url(url)
+            dados = self.gov.buscar_url(url)
+            if self.transformar_arquivo is not None:
+                dados = json.dumps(self.transformar_arquivo(json.loads(dados))).encode()
+            return 200, {"content-type": "application/json"}, dados
         except ErroOrgao:
             return 403, {"content-type": "application/xml"}, b"<Error><Code>AccessDenied</Code></Error>"
 
