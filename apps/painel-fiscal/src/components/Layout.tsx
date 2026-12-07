@@ -20,7 +20,7 @@ const MENU = [
   { id: 'importar-exportar', label: 'Importar / exportar', icon: 'swap' },
   { id: 'sincronizacao', label: 'Sincronização ADN', icon: 'sync' },
   { id: 'clientes', label: 'Clientes', icon: 'users' },
-  { id: 'calculadora-rtc', label: 'Calculadora IBS/CBS', icon: 'file' },
+  { id: 'calculadora-rtc', label: 'Calculadora IBS/CBS', icon: 'calculator' },
   { id: 'apuracao', label: 'Apuração IBS/CBS', icon: 'eye' },
   { id: 'configuracoes', label: 'Configurações', icon: 'settings' },
 ];
