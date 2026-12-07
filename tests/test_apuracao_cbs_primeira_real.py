@@ -337,3 +337,25 @@ def test_conferencia_somente_leitura_mostra_formas_e_nada_de_valores(apr, monkey
     assert "chaves com CNPJ do emitente na mesma raiz: 0 | de outra raiz: 0 | formato não reconhecido: 1" in saida
     for proibido in (apr["raiz"], sol.tiquete, "K-PRIMEIRA", *apr["rfb"].tokens_emitidos, CID, SEGREDO, "https://"):
         assert proibido not in saida, proibido
+    assert "sessão somente leitura confirmada pelo banco" in saida
+
+
+def test_conferencia_abre_a_transacao_ja_somente_leitura_e_o_banco_recusa_escrita(ap):
+    """Regressão (VPS, f046 + SQLAlchemy 2.1): o comando que põe a sessão em somente leitura abre a transação
+    implícita do SQLAlchemy; o begin() seguinte falhava ("already initialized a SQLAlchemy Transaction")."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import DBAPIError
+
+    from ctrl_fiscal import diagnosticar_apuracao as diag
+
+    eng = create_engine(ap["stack"].urls["fiscal"])
+    try:
+        with eng.connect() as conn:
+            diag.somente_leitura(conn)
+            assert not conn.in_transaction()  # a transação implícita foi encerrada, sem nada a desfazer
+            with conn.begin():
+                assert conn.execute(text("SELECT COUNT(*) FROM apuracao_solicitacoes")).scalar() == 0
+                with pytest.raises(DBAPIError):  # o PRÓPRIO banco recusa qualquer escrita nesta sessão
+                    conn.execute(text("UPDATE apuracao_solicitacoes SET codigo = 'x'"))
+    finally:
+        eng.dispose()

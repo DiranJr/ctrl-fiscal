@@ -89,6 +89,26 @@ def chave_raiz(chave: object) -> str | None:
     return None
 
 
+def somente_leitura(conn) -> None:  # noqa: ANN001
+    """Põe a SESSÃO em somente leitura e confirma pelo próprio banco, ANTES da transação da conferência.
+
+    Os comandos daqui não leem nem gravam dados, mas o SQLAlchemy 2 abre uma transação implícita (autobegin) ao
+    executá-los; ela é encerrada com rollback (nada a desfazer: a configuração da sessão não é transacional) para a
+    conferência abrir a SUA transação, que já nasce somente leitura. Sem a confirmação, nada é lido."""
+    banco = conn.dialect.name
+    if banco == "mysql":
+        conn.exec_driver_sql("SET SESSION TRANSACTION READ ONLY")
+        ativo = conn.exec_driver_sql("SELECT @@SESSION.transaction_read_only").scalar()
+    elif banco == "sqlite":
+        conn.exec_driver_sql("PRAGMA query_only = ON")
+        ativo = conn.exec_driver_sql("PRAGMA query_only").scalar()
+    else:
+        raise SystemExit(f"banco {banco} não suportado por esta conferência: nada foi lido")
+    conn.rollback()
+    if str(ativo) != "1":
+        raise SystemExit("o banco não confirmou a sessão somente leitura: nada foi lido")
+
+
 def main(argv: list[str]) -> int:
     dias = int(argv[0]) if argv and argv[0].isdigit() else 3
     url = os.environ.get("DIAG_DB_URL")
@@ -100,8 +120,7 @@ def main(argv: list[str]) -> int:
     eng = create_engine(url)
     agora = datetime.now(timezone.utc)
     with eng.connect() as conn:
-        if eng.dialect.name == "mysql":
-            conn.exec_driver_sql("SET SESSION TRANSACTION READ ONLY")
+        somente_leitura(conn)
         tx = conn.begin()
         sols = conn.execute(text(
             "SELECT id, company_id, ambiente, cnpj_raiz, api, origem, status, tiquete, tea_segundos, simulado, "
@@ -109,7 +128,8 @@ def main(argv: list[str]) -> int:
             "arquivo_id, created_at, finished_at FROM apuracao_solicitacoes "
             "WHERE orgao = 'CBS' AND ambiente <> 'mock' AND created_at >= :desde ORDER BY created_at"),
             {"desde": (agora - timedelta(days=dias)).replace(tzinfo=None)}).mappings().all()  # o banco guarda UTC sem fuso
-        print(f"== consultas CBS reais dos últimos {dias} dia(s): {len(sols)} (horários em UTC; somente leitura)")
+        print(f"== consultas CBS reais dos últimos {dias} dia(s): {len(sols)} (horários em UTC; sessão somente "
+              "leitura confirmada pelo banco)")
         for s in sols:
             print(f"\n-- solicitação {s['id'][:8]} | workspace {s['company_id'][:8]} | {s['ambiente']} | {s['api']} | "
                   f"{s['origem']} | status {s['status']}")
