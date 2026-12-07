@@ -485,19 +485,28 @@ apuração** (SUPER_ADMIN). Nada nela é apuração oficial nem guia de pagament
 - **Habilitação por workspace e ambiente** (core, migração 0008): módulos CBS e IBS desligados por padrão,
   consulta automática opcional, declaração de que nenhum outro sistema (ERP, contador) consome a cota da raiz.
   Cada workspace pede o **vínculo à raiz do CNPJ** (admin + `apuracao_config`, confirmando a raiz); o SUPER_ADMIN
-  aprova, recusa ou revoga. Uma raiz tem no máximo um workspace vinculado por ambiente.
+  aprova, recusa ou revoga. Uma raiz tem no máximo um workspace vinculado por ambiente: a consulta da CBS cobre a
+  raiz inteira, então matriz e filiais não consultam em duplicidade. Se a raiz estiver com outro workspace, a tela
+  mostra qual (CNPJ e situação) e o motivo; teste e ativação são recusados ali e nada da credencial é copiado ou
+  compartilhado. Um certificado de filial não dá, sozinho, acesso à apuração dos outros estabelecimentos.
 - **Cofre de credenciais**: `client_id`/`client_secret` da RFB são só de gravação; o conector `apuracao-conector`
   cifra (AES-256-GCM, AAD amarrada a empresa, órgão, ambiente e raiz) e o core guarda só o envelope. Segredo,
   token e URL assinada nunca voltam à tela, a logs ou a exportações.
 - **Conexão real com a Receita Federal** (core, migração 0010): nasce **desativada** em todo workspace e ambiente.
   Quem administra a credencial a ativa no bloco "Conexão real com a Receita Federal" (mesma tela da credencial),
-  digitando a raiz e confirmando o ambiente, com a consulta automática desligada. Ativar não autentica nem
+  marcando a confirmação com a empresa, a raiz e o ambiente mostrados (vêm do workspace; o servidor confere de
+  novo), com a consulta automática desligada. Ativar não autentica nem
   consulta; desativar vale na hora (nem o acompanhamento de uma consulta já pedida é enviado; ela espera e, se a
   conexão voltar em até 48 h, o resultado ainda é baixado). Ativação e desativação ficam na auditoria.
 - **Credencial CBS** em **Configurações → Integrações fiscais → Apuração Assistida CBS** (core, migração 0009):
-  cadastrar, substituir, editar nome e validade informada, **Testar conexão** (ação explícita) e remover, só com
-  `admin` + `apuracao_config`. Cinco estados separados: módulo habilitado, credencial cadastrada, autenticação
-  validada, consulta autorizada (só quando o órgão aceita uma consulta) e sincronização concluída. O token é
+  é o fluxo principal. A tela carrega do workspace selecionado o nome, a razão social, o CNPJ (matriz ou filial),
+  a raiz e o ambiente, e confere o certificado ativo (mesmo CNPJ, mesma raiz de outro estabelecimento, outra raiz
+  ou ausente); o certificado ajuda a conferir a identidade, mas não comprova a autorização da credencial nem
+  substitui `client_id` e `client_secret`. Cadastrar, substituir, editar nome e validade informada, **Testar
+  conexão** (ação explícita) e remover, só com `admin` + `apuracao_config`, sem redigitar CNPJ ou raiz. Trocar de
+  workspace recria a seção e limpa os campos secretos. Cinco estados separados: módulo habilitado, credencial
+  cadastrada, conexão real habilitada, autenticação validada e última sincronização. O importador
+  `scripts/importar_credencial_cbs.py` (arquivo local temporário) continua como alternativa. O token é
   obtido, reaproveitado e renovado no servidor e nunca chega ao navegador. Remover apaga só a cópia local: para
   revogar, use o portal da Receita Federal. Salvar não testa nem sincroniza; a credencial não libera guias.
 - **Consulta CBS** (fiscal-api + worker, migração fiscal 0013): débitos e créditos, 4 chamadas por API, dia e

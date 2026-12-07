@@ -24,8 +24,8 @@ export const AbaIbs: React.FC<AbaProps> = ({ api, companyId, ambiente, estado, c
     ambiente, situacao: situacao || undefined, chave: chave.trim() || undefined, page: pagina, page_size: PAGINA,
   }), [api, companyId, ambiente, situacao, chave, pagina, versao]);
   const bloqueioImport = !podeConfigurar(perms) ? 'Sua conta não tem a permissão "Configurar apuração" neste workspace.'
-    : !estado.pode_importar_ibs ? (modulo?.bloqueios.filter((b) => ['MODULO_DESABILITADO', 'VINCULO_RAIZ_AUSENTE', 'VINCULO_RAIZ_PENDENTE',
-      'WORKSPACE_INATIVO', 'DEMO_OFICIAL'].includes(b.code)).map((b) => b.message).join(' ') || 'Importação indisponível.') : null;
+    : !estado.pode_importar_ibs ? (modulo?.bloqueios.filter((b) => ['MODULO_DESABILITADO', 'VINCULO_RAIZ_AUSENTE',
+      'VINCULO_RAIZ_DE_OUTRO_WORKSPACE', 'VINCULO_RAIZ_PENDENTE', 'WORKSPACE_INATIVO', 'DEMO_OFICIAL'].includes(b.code)).map((b) => b.message).join(' ') || 'Importação indisponível.') : null;
 
   const importar = async () => {
     if (!arquivo) return;

@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Input, Modal, Select } from '@ctrl-fiscal/ui';
 import {
-  AmbienteApuracao, ConexaoCbs, ConfigApuracao, ModuloApuracao, NOME_AMBIENTE, TesteCredencial,
+  AmbienteApuracao, ConexaoCbs, ConfigApuracao, IdentificacaoWorkspace, ModuloApuracao, NOME_AMBIENTE, TesteCredencial,
 } from '@ctrl-fiscal/api-client';
 import { useFiscal, logSafe } from '../../context/FiscalContext.js';
 import { ScreenSection } from '../screen/ScreenSection.js';
 import { Notice } from '../screen/Notice.js';
-import { dataHora, LinhaRotulo, mensagemErro, Mono, moduloDe } from './comum.js';
+import { dataHora, LinhaRotulo, mensagemErro, Mono, moduloDe, SeloAmbiente } from './comum.js';
 import {
-  confirmacaoRaizOk, EstadoEtapa, etapasConexao, motivoAcaoBloqueada, normalizarRaiz, podeAdministrarCredencial, podeConfigurar,
+  AVISO_CERTIFICADO, ConferenciaCertificado, conferirCertificado, EstadoEtapa, etapasConexao, formatarCnpj, motivoAcaoBloqueada,
+  motivoNaoAtivar, podeAdministrarCredencial, podeConfigurar, tipoEstabelecimento,
 } from './regras.js';
 
 const AMBIENTES: AmbienteApuracao[] = ['mock', 'restricted', 'production'];
@@ -19,7 +20,29 @@ const SELO_ETAPA: Record<EstadoEtapa, { status: string; label: string }> = {
   FALHA: { status: 'REJECTED', label: 'Falhou' },
   ATENCAO: { status: 'WARNING', label: 'Atenção' },
   BLOQUEADA: { status: 'WARNING', label: 'Bloqueada' },
+  NAO_SE_APLICA: { status: 'DRAFT', label: 'Não se aplica' },
 };
+
+const SELO_CERTIFICADO: Record<ConferenciaCertificado, { status: string; label: string }> = {
+  CONFERE: { status: 'AUTHORIZED', label: 'Confere' },
+  MESMA_RAIZ: { status: 'WARNING', label: 'Mesma raiz, outro estabelecimento' },
+  DIVERGENTE: { status: 'REJECTED', label: 'Divergente' },
+  SEM_CNPJ: { status: 'WARNING', label: 'Sem CNPJ no titular' },
+  AUSENTE: { status: 'DRAFT', label: 'Sem certificado ativo' },
+  NAO_SE_APLICA: { status: 'DRAFT', label: 'Não se aplica' },
+  INDISPONIVEL: { status: 'DRAFT', label: 'Não conferido' },
+};
+
+const NOME_ESTABELECIMENTO = { MATRIZ: 'Matriz', FILIAL: 'Filial' } as const;
+
+/** Empresa, CNPJ, raiz e ambiente: carregados do workspace selecionado (nunca digitados de novo). */
+const Identificacao: React.FC<{ ident: IdentificacaoWorkspace; ambiente: AmbienteApuracao }> = ({ ident, ambiente }) => (
+  <dl className="pf-stack" style={{ gap: '0.15rem', margin: 0, fontSize: '0.875rem' }} data-identificacao="workspace">
+    <div><strong>{ident.nome}</strong>{ident.razao_social && ident.razao_social !== ident.nome ? ` · ${ident.razao_social}` : ''}</div>
+    <div>CNPJ <Mono>{formatarCnpj(ident.cnpj)}</Mono> ({NOME_ESTABELECIMENTO[ident.estabelecimento]}) · raiz <Mono>{ident.cnpj_raiz}</Mono>
+      {' · '}ambiente <strong>{NOME_AMBIENTE[ambiente]}</strong></div>
+  </dl>
+);
 
 /** Estado do conector e do cofre desta instalação (texto, sem nenhum dado da chave). */
 function textoConector(c: ConfigApuracao['conector']): string {
@@ -43,7 +66,7 @@ function hojeIso(): string {
 /** Configurações → Integrações fiscais → Apuração Assistida CBS. O segredo só vai ao servidor (que o cifra no cofre do
  *  conector); a tela nunca o relê, nunca recebe token e não guarda nada no navegador. Salvar não testa nem sincroniza. */
 export const IntegracaoCbsSection: React.FC = () => {
-  const { currentCompany, clients, showToast } = useFiscal();
+  const { currentCompany, clients, showToast, certificateStatus, refreshCertificateStatus } = useFiscal();
   const api = clients.apuracao;
   const companyId = currentCompany?.id || '';
   const perms = currentCompany?.permissions || [];
@@ -81,6 +104,11 @@ export const IntegracaoCbsSection: React.FC = () => {
     void carregar();
   }, [carregar]);
 
+  // Certificado ativo do workspace (só metadados): o contexto descarta respostas de um workspace anterior.
+  useEffect(() => {
+    void refreshCertificateStatus();
+  }, [refreshCertificateStatus]);
+
   if (!api) return null;
 
   const modulo = config ? moduloDe(config, 'CBS', ambiente) : undefined;
@@ -89,6 +117,14 @@ export const IntegracaoCbsSection: React.FC = () => {
   const etapas = etapasConexao(modulo, conexao);
   const bloqueioCadastro = motivoAcaoBloqueada(modulo, 'cadastrar');
   const bloqueioTeste = motivoAcaoBloqueada(modulo, 'testar');
+  const bloqueioAtivar = motivoNaoAtivar(modulo);
+  const ident: IdentificacaoWorkspace | null = config ? (config.workspace ?? {
+    nome: currentCompany?.display_name || currentCompany?.name || '', razao_social: currentCompany?.name || '',
+    cnpj: config.cnpj, cnpj_raiz: config.cnpj_raiz, estabelecimento: tipoEstabelecimento(config.cnpj) }) : null;
+  const certificado = config ? conferirCertificado(certificateStatus, config.cnpj, ambiente) : null;
+  const vinculo = config?.vinculos?.[ambiente] ?? null;
+  const outro = config?.vinculos_de_outro_workspace?.[ambiente] ?? null;
+  const motivoOutro = modulo?.bloqueios.find((b) => b.code === 'VINCULO_RAIZ_DE_OUTRO_WORKSPACE')?.message;
 
   const executar = async (fn: () => Promise<unknown>, ok: string) => {
     setOcupado(true);
@@ -139,6 +175,22 @@ export const IntegracaoCbsSection: React.FC = () => {
           <Notice variant="warning" title="Simulação">Governo simulado, sem valor fiscal. Use apenas credenciais fictícias neste ambiente.</Notice>
         )}
         {erro && <Notice variant="error" title="Erro">{erro}</Notice>}
+        {ident && certificado && (
+          <div className="pf-tile" data-variant="outline">
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+              <div className="pf-tile-label">Empresa deste workspace</div>
+              <SeloAmbiente ambiente={ambiente} />
+            </div>
+            <Identificacao ident={ident} ambiente={ambiente} />
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.35rem', fontSize: '0.8125rem' }}
+              data-certificado={certificado.estado}>
+              <span>Certificado ativo:</span>
+              <Badge status={SELO_CERTIFICADO[certificado.estado].status} customLabel={SELO_CERTIFICADO[certificado.estado].label} size="sm" />
+              <span>{certificado.texto}</span>
+            </div>
+            <p className="pf-help" style={{ margin: '0.35rem 0 0' }}>{AVISO_CERTIFICADO}</p>
+          </div>
+        )}
         {!config ? <p className="pf-muted">Carregando…</p> : !modulo ? (
           <Notice variant="neutral">Módulo CBS indisponível neste ambiente.</Notice>
         ) : (
@@ -157,7 +209,15 @@ export const IntegracaoCbsSection: React.FC = () => {
             <div className="pf-stack" style={{ gap: '0.35rem' }}>
               <LinhaRotulo rotulo="Integração">{portal?.api || 'Reforma Tributária CBS – Apuração Assistida e Devolução de CBS – v2'}</LinhaRotulo>
               <LinhaRotulo rotulo="Conector da apuração"><span data-conector="estado">{textoConector(config.conector)}</span></LinhaRotulo>
-              <LinhaRotulo rotulo="Raiz do CNPJ autorizada"><Mono>{cred?.raiz || config.cnpj_raiz}</Mono>{!cred?.presente && ' (do workspace)'}</LinhaRotulo>
+              <LinhaRotulo rotulo="Vínculo à raiz">
+                <span data-vinculo={outro ? 'OUTRO_WORKSPACE' : vinculo?.status || 'AUSENTE'}>
+                  {outro ? `Com outro workspace: ${NOME_ESTABELECIMENTO[outro.estabelecimento].toLowerCase()} ${formatarCnpj(outro.cnpj)} `
+                    + `(${outro.status === 'ATIVO' ? 'vínculo ativo' : 'pedido aguardando o SUPER_ADMIN'})`
+                    : vinculo?.status === 'ATIVO' ? `Ativo: este workspace consulta a raiz ${config.cnpj_raiz} neste ambiente`
+                      : vinculo?.status === 'PENDENTE' ? 'Pedido aguardando a validação do SUPER_ADMIN'
+                        : 'Não solicitado: peça em Apuração IBS/CBS › Configuração (o SUPER_ADMIN valida)'}
+                </span>
+              </LinhaRotulo>
               <LinhaRotulo rotulo="Credencial">
                 {cred?.presente ? <>Credencial cadastrada · impressão <Mono>{cred.impressao}</Mono> · {dataHora(cred.atualizada_em)}</> : 'Nenhuma credencial cadastrada'}
               </LinhaRotulo>
@@ -177,6 +237,12 @@ export const IntegracaoCbsSection: React.FC = () => {
               {conexao?.sincronizacao.em && <LinhaRotulo rotulo="Última sincronização">{dataHora(conexao.sincronizacao.em)}</LinhaRotulo>}
             </div>
 
+            {motivoOutro && (
+              <Notice variant="warning" title="Raiz com outro workspace">
+                <span data-motivo="raiz-outro-workspace">{motivoOutro}</span>
+              </Notice>
+            )}
+
             {ambiente !== 'mock' && modulo.conexao_real && (
               <div className="pf-tile" data-variant="outline" data-conexao-real={modulo.conexao_real.ativa ? 'ativa' : 'desativada'}>
                 <div className="pf-tile-label">Conexão real com a Receita Federal</div>
@@ -189,8 +255,13 @@ export const IntegracaoCbsSection: React.FC = () => {
                   </span>
                   {admin && (modulo.conexao_real.ativa
                     ? <Button size="sm" variant="outline" onClick={() => setReal('desativar')}>Desativar conexão real</Button>
-                    : <Button size="sm" onClick={() => setReal('ativar')}>Ativar conexão real</Button>)}
+                    : <Button size="sm" disabled={!!bloqueioAtivar} onClick={() => setReal('ativar')}>Ativar conexão real</Button>)}
                 </div>
+                {admin && !modulo.conexao_real.ativa && bloqueioAtivar && (
+                  <p className="pf-help" style={{ margin: '0.35rem 0 0' }} data-motivo="ativar">
+                    <strong>Ativar indisponível agora:</strong> {bloqueioAtivar}
+                  </p>
+                )}
                 <p className="pf-help" style={{ margin: '0.35rem 0 0' }}>
                   Só consulta de débitos e créditos da CBS. Cada solicitação consome a cota da Receita (4 por API por dia) e lê dados fiscais
                   reais. Guias, pagamentos e recolhimentos não são liberados por esta ativação.
@@ -275,8 +346,8 @@ export const IntegracaoCbsSection: React.FC = () => {
       </div>
 
       {config && modulo && (
-        <FormCredencial aberto={formAberto} fechar={() => setFormAberto(false)} raiz={config.cnpj_raiz} substituir={!!cred?.presente}
-          ambiente={ambiente} ocupado={ocupado}
+        <FormCredencial aberto={formAberto} fechar={() => setFormAberto(false)} ident={ident!} substituir={!!cred?.presente}
+          ambiente={ambiente} ocupado={ocupado} certificado={certificado?.estado || 'INDISPONIVEL'}
           salvar={(b) => executar(() => api.salvarCredencial(companyId, ambiente, b),
             'Credencial cadastrada (cifrada; não é exibida de volta). Use "Testar conexão" para validar.')} />
       )}
@@ -285,7 +356,7 @@ export const IntegracaoCbsSection: React.FC = () => {
           salvar={(b) => executar(() => api.atualizarCredencial(companyId, ambiente, b), 'Nome e validade atualizados.')} />
       )}
       {config && modulo?.conexao_real && ambiente !== 'mock' && (
-        <ConexaoRealModal acao={real} fechar={() => setReal(null)} raiz={config.cnpj_raiz} ambiente={ambiente} ocupado={ocupado}
+        <ConexaoRealModal acao={real} fechar={() => setReal(null)} ident={ident!} ambiente={ambiente} ocupado={ocupado}
           automatica={modulo.consulta_automatica}
           enviar={(b) => executar(() => api.definirConexaoReal(companyId, ambiente, { ...b, version: modulo.version }),
             b.ativar ? 'Conexão real ativada. Nada foi consultado; use "Testar conexão" para autenticar.' : 'Conexão real desativada.')} />
@@ -309,16 +380,16 @@ export const IntegracaoCbsSection: React.FC = () => {
   );
 };
 
-/** Ativar: digitar a raiz e marcar a confirmação do ambiente. Desativar: sempre aceito (vale na hora). */
+/** Ativar: a empresa, a raiz e o ambiente vêm do workspace (mostrados, não digitados) e a confirmação é marcada; o
+ *  servidor confere a raiz e o ambiente de novo. Desativar: sempre aceito (vale na hora). */
 const ConexaoRealModal: React.FC<{
-  acao: 'ativar' | 'desativar' | null; fechar: () => void; raiz: string; ambiente: Exclude<AmbienteApuracao, 'mock'>;
+  acao: 'ativar' | 'desativar' | null; fechar: () => void; ident: IdentificacaoWorkspace; ambiente: Exclude<AmbienteApuracao, 'mock'>;
   ocupado: boolean; automatica: boolean;
   enviar: (b: { ativar: boolean; confirmation_cnpj_raiz?: string; confirmation_ambiente?: string }) => Promise<boolean>;
-}> = ({ acao, fechar, raiz, ambiente, ocupado, automatica, enviar }) => {
-  const [conf, setConf] = useState('');
+}> = ({ acao, fechar, ident, ambiente, ocupado, automatica, enviar }) => {
   const [ciente, setCiente] = useState(false);
+  const raiz = ident.cnpj_raiz;
   const sair = () => {
-    setConf('');
     setCiente(false);
     fechar();
   };
@@ -332,10 +403,10 @@ const ConexaoRealModal: React.FC<{
       footer={<>
         <Button variant="ghost" onClick={sair}>Voltar</Button>
         <Button variant={ativar ? 'primary' : 'danger'} isLoading={ocupado}
-          disabled={ativar && (!confirmacaoRaizOk(conf, raiz) || !ciente || automatica)}
+          disabled={ativar && (!ciente || automatica)}
           onClick={async () => {
             const ok = await enviar(ativar
-              ? { ativar: true, confirmation_cnpj_raiz: normalizarRaiz(conf), confirmation_ambiente: ambiente }
+              ? { ativar: true, confirmation_cnpj_raiz: raiz, confirmation_ambiente: ambiente }
               : { ativar: false });
             if (ok) sair();
           }}>{ativar ? 'Ativar' : 'Desativar'}</Button>
@@ -350,10 +421,10 @@ const ConexaoRealModal: React.FC<{
           {automatica && (
             <Notice variant="warning" title="Consulta automática ligada">Desligue a consulta automática antes: a primeira consulta real deve ser pedida na tela.</Notice>
           )}
-          <Input label={`Confirme a raiz do CNPJ (${raiz})`} value={conf} onChange={(e) => setConf(e.target.value)} autoComplete="off" maxLength={10} />
+          <Identificacao ident={ident} ambiente={ambiente} />
           <label className="pf-check">
             <input type="checkbox" checked={ciente} onChange={(e) => setCiente(e.target.checked)} />
-            <span>Confirmo ativar a conexão real em <strong>{NOME_AMBIENTE[ambiente]}</strong> para a raiz {raiz}.</span>
+            <span>Confirmo ativar a conexão real em <strong>{NOME_AMBIENTE[ambiente]}</strong> para {ident.nome}, raiz {raiz}.</span>
           </label>
         </div>
       ) : (
@@ -366,21 +437,26 @@ const ConexaoRealModal: React.FC<{
   );
 };
 
+/** Cadastrar/substituir: empresa, CNPJ, raiz e ambiente vêm do workspace selecionado (mostrados, não digitados). A raiz
+ *  segue junto e o servidor confere com o workspace da rota; os campos secretos são limpos ao fechar e ao trocar de
+ *  workspace (a seção é recriada por workspace). Salvar só cifra e guarda: não testa nem consulta. */
 const FormCredencial: React.FC<{
-  aberto: boolean; fechar: () => void; raiz: string; substituir: boolean; ambiente: AmbienteApuracao; ocupado: boolean;
+  aberto: boolean; fechar: () => void; ident: IdentificacaoWorkspace; substituir: boolean; ambiente: AmbienteApuracao; ocupado: boolean;
+  certificado: ConferenciaCertificado;
   salvar: (b: { client_id: string; client_secret: string; confirmation_cnpj_raiz: string; nome: string | null; validade: string | null }) => Promise<boolean>;
-}> = ({ aberto, fechar, raiz, substituir, ambiente, ocupado, salvar }) => {
+}> = ({ aberto, fechar, ident, substituir, ambiente, ocupado, certificado, salvar }) => {
   const [nome, setNome] = useState('');
   const [cid, setCid] = useState('');
   const [seg, setSeg] = useState('');
   const [validade, setValidade] = useState('');
-  const [conf, setConf] = useState('');
+  const [ciente, setCiente] = useState(false);
+  const raiz = ident.cnpj_raiz;
   const limpar = () => {
     setNome('');
     setCid('');
     setSeg('');
     setValidade('');
-    setConf('');
+    setCiente(false);
   };
   const sair = () => {
     limpar();
@@ -392,12 +468,18 @@ const FormCredencial: React.FC<{
       description={`Ambiente ${NOME_AMBIENTE[ambiente]}. Informe o client_id e o client_secret entregues pelo portal da Receita Federal (modalidade "Chaves Secretas"). O CTRL nunca pede senha gov.br.`}
       footer={<>
         <Button variant="ghost" onClick={sair}>Cancelar</Button>
-        <Button disabled={!cid.trim() || !seg || !confirmacaoRaizOk(conf, raiz) || !validadeOk} isLoading={ocupado} onClick={async () => {
-          if (await salvar({ client_id: cid.trim(), client_secret: seg, confirmation_cnpj_raiz: normalizarRaiz(conf),
+        <Button disabled={!cid.trim() || !seg || !ciente || !validadeOk} isLoading={ocupado} onClick={async () => {
+          if (await salvar({ client_id: cid.trim(), client_secret: seg, confirmation_cnpj_raiz: raiz,
             nome: nome.trim() || null, validade: validade || null })) sair();
         }}>{substituir ? 'Substituir' : 'Cadastrar'}</Button>
       </>}>
       <form className="pf-stack" style={{ gap: '0.75rem' }} autoComplete="off" onSubmit={(e) => e.preventDefault()}>
+        <Identificacao ident={ident} ambiente={ambiente} />
+        {certificado === 'DIVERGENTE' && (
+          <Notice variant="warning" title="Certificado de outra raiz">
+            O certificado ativo deste workspace é de outra raiz. Confira se o workspace selecionado é a empresa da credencial.
+          </Notice>
+        )}
         <Input label="Nome de identificação (opcional)" value={nome} onChange={(e) => setNome(e.target.value)} maxLength={80}
           helperText="Só para reconhecer a credencial no CTRL. Não coloque segredos aqui." />
         <Input label="client_id" value={cid} onChange={(e) => setCid(e.target.value)} autoComplete="off" maxLength={200} spellCheck={false} />
@@ -406,7 +488,11 @@ const FormCredencial: React.FC<{
         <Input label="Validade informada pelo portal (opcional)" type="date" value={validade} min={hojeIso()} onChange={(e) => setValidade(e.target.value)}
           error={validadeOk ? undefined : 'A validade não pode estar no passado.'}
           helperText="Deixe em branco se o portal não informar." />
-        <Input label={`Confirme a raiz do CNPJ autorizada (${raiz})`} value={conf} onChange={(e) => setConf(e.target.value)} autoComplete="off" maxLength={10} />
+        <label className="pf-check">
+          <input type="checkbox" checked={ciente} onChange={(e) => setCiente(e.target.checked)} />
+          <span>Confirmo que esta credencial foi gerada no portal para a raiz <strong>{raiz}</strong> ({ident.nome}) e será guardada
+            em <strong>{NOME_AMBIENTE[ambiente]}</strong>. Salvar não testa a conexão nem consulta a Receita.</span>
+        </label>
         {substituir && <Notice variant="info">A credencial atual será substituída e o resultado do último teste será descartado.</Notice>}
       </form>
     </Modal>

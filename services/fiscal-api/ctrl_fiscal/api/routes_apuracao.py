@@ -43,8 +43,8 @@ router = APIRouter(prefix="/companies/{company_id}/apuracao", tags=["apuracao"])
 E = problem_responses(401, 403, 404, 409, 422, 503)
 AmbQ = Query(None, pattern="^(mock|restricted|production)$", description="Ambiente (padrão: o do workspace).")
 PaQ = Query(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$", description="Período de apuração AAAA-MM.")
-BLOQUEIOS_IMPORTACAO = ("MODULO_DESABILITADO", "VINCULO_RAIZ_AUSENTE", "VINCULO_RAIZ_PENDENTE", "WORKSPACE_INATIVO",
-                        "DEMO_OFICIAL")
+BLOQUEIOS_IMPORTACAO = ("MODULO_DESABILITADO", "VINCULO_RAIZ_AUSENTE", "VINCULO_RAIZ_DE_OUTRO_WORKSPACE",
+                        "VINCULO_RAIZ_PENDENTE", "WORKSPACE_INATIVO", "DEMO_OFICIAL")
 
 
 def _amb(cc: CompanyCtx, ambiente: str | None) -> str:

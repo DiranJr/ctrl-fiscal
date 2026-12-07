@@ -180,8 +180,38 @@ def _vinculo_vigente(s: Session, company_id: str, ambiente: str) -> ApuracaoVinc
         ApuracaoVinculoRaiz.status.in_(VIGENTES)).order_by(ApuracaoVinculoRaiz.solicitado_em.desc()))
 
 
+def _vinculo_de_outro(s: Session, c: Company, ambiente: str) -> ApuracaoVinculoRaiz | None:
+    """Vínculo vigente (pedido ou ativo) da MESMA raiz neste ambiente em OUTRO workspace (matriz ou filial). A consulta
+    da CBS abrange a raiz inteira: só um workspace por raiz e ambiente consulta (chave_ativa única no banco)."""
+    return s.scalar(select(ApuracaoVinculoRaiz).where(
+        ApuracaoVinculoRaiz.cnpj_raiz == raiz_de(c.cnpj), ApuracaoVinculoRaiz.ambiente == ambiente,
+        ApuracaoVinculoRaiz.status.in_(VIGENTES), ApuracaoVinculoRaiz.company_id != c.id)
+        .order_by(ApuracaoVinculoRaiz.solicitado_em.desc()))
+
+
+def estabelecimento(cnpj: str) -> str:
+    """MATRIZ quando a ordem do estabelecimento (posições 9 a 12 do CNPJ) é 0001; senão FILIAL."""
+    return "MATRIZ" if (cnpj or "")[8:12] == "0001" else "FILIAL"
+
+
+def cnpj_formatado(cnpj: str) -> str:
+    v = cnpj or ""
+    return f"{v[:2]}.{v[2:5]}.{v[5:8]}/{v[8:12]}-{v[12:14]}" if len(v) == 14 else v
+
+
+def _msg_raiz_de_outro(c: Company, o: ApuracaoVinculoRaiz, ambiente: str) -> str:
+    tipo = "da matriz" if estabelecimento(o.cnpj) == "MATRIZ" else "de uma filial"
+    situacao = "tem o vínculo ativo" if o.status == "ATIVO" else "pediu o vínculo (aguardando o SUPER_ADMIN)"
+    return (f"A raiz {raiz_de(c.cnpj)} já está com outro workspace em {NOME_AMBIENTE[ambiente]}: o workspace {tipo} "
+            f"(CNPJ {cnpj_formatado(o.cnpj)}) {situacao}. A consulta da CBS cobre a raiz inteira e é feita só por "
+            "lá; este workspace não testa nem consulta, para não duplicar consultas nem gastar a cota e os tokens da "
+            "mesma raiz. A credencial não é copiada nem compartilhada entre workspaces. Para trocar, o SUPER_ADMIN "
+            "encerra aquele vínculo (menu “Vínculos da apuração”) e este workspace pede o vínculo.")
+
+
 def bloqueios(c: Company, w: Workspace | None, m: ApuracaoModulo | None, v: ApuracaoVinculoRaiz | None,
-              conector: dict | None, orgao: str, ambiente: str, hoje: date) -> list[dict]:
+              conector: dict | None, orgao: str, ambiente: str, hoje: date,
+              outro: ApuracaoVinculoRaiz | None = None) -> list[dict]:
     """Por que este módulo NÃO consulta o órgão agora. Lista vazia nunca acontece com o conector real bloqueado."""
     from .seed import DEMO_CNPJS  # noqa: PLC0415
 
@@ -196,7 +226,9 @@ def bloqueios(c: Company, w: Workspace | None, m: ApuracaoModulo | None, v: Apur
         add("WORKSPACE_INATIVO", "Workspace não está ativo.", "workspace")
     if m is None or not m.habilitado:
         add("MODULO_DESABILITADO", f"{NOME_ORGAO[orgao]} desabilitado em {NOME_AMBIENTE[ambiente]}.", "workspace")
-    if v is None:
+    if v is None and outro is not None:
+        add("VINCULO_RAIZ_DE_OUTRO_WORKSPACE", _msg_raiz_de_outro(c, outro, ambiente), "workspace")
+    elif v is None:
         add("VINCULO_RAIZ_AUSENTE", "Vínculo à raiz do CNPJ não solicitado neste ambiente.", "workspace")
     elif v.status != "ATIVO":
         add("VINCULO_RAIZ_PENDENTE", "Vínculo à raiz aguardando validação do SUPER_ADMIN.", "workspace")
@@ -286,11 +318,12 @@ def config_out(s: Session, c: Company, conector: dict | None, now: datetime) -> 
     w = s.scalar(select(Workspace).where(Workspace.company_id == c.id))
     mods = {(m.orgao, m.ambiente): m for m in s.scalars(select(ApuracaoModulo).where(ApuracaoModulo.company_id == c.id))}
     vinc = {a: _vinculo_vigente(s, c.id, a) for a in AMBIENTES}
+    outros = {a: None if vinc[a] is not None else _vinculo_de_outro(s, c, a) for a in AMBIENTES}
     modulos = []
     for orgao in ORGAOS:
         for amb in AMBIENTES:
             m = mods.get((orgao, amb))
-            bl = bloqueios(c, w, m, vinc[amb], conector, orgao, amb, hoje)
+            bl = bloqueios(c, w, m, vinc[amb], conector, orgao, amb, hoje, outros[amb])
             modulos.append({
                 "orgao": orgao, "orgao_nome": NOME_ORGAO[orgao], "ambiente": amb, "ambiente_nome": NOME_AMBIENTE[amb],
                 "habilitado": bool(m and m.habilitado), "consulta_automatica": bool(m and m.consulta_automatica),
@@ -299,8 +332,8 @@ def config_out(s: Session, c: Company, conector: dict | None, now: datetime) -> 
                 "conexao_real": _conexao_real_out(m) if orgao == "CBS" and amb != "mock" else None,
                 # IBS nesta versão: só importação de arquivo (exige módulo habilitado e vínculo ativo).
                 "importacao_arquivo": orgao == "IBS" and not [b for b in bl if b["code"] in (
-                    "MODULO_DESABILITADO", "VINCULO_RAIZ_AUSENTE", "VINCULO_RAIZ_PENDENTE", "WORKSPACE_INATIVO",
-                    "DEMO_OFICIAL")],
+                    "MODULO_DESABILITADO", "VINCULO_RAIZ_AUSENTE", "VINCULO_RAIZ_DE_OUTRO_WORKSPACE",
+                    "VINCULO_RAIZ_PENDENTE", "WORKSPACE_INATIVO", "DEMO_OFICIAL")],
                 "pronto_para_consultar": orgao == "CBS" and not bl,
                 "bloqueios": bl,
             })
@@ -308,7 +341,14 @@ def config_out(s: Session, c: Company, conector: dict | None, now: datetime) -> 
                      .order_by(ApuracaoVinculoRaiz.solicitado_em.desc()).limit(20)).all()
     return {"company_id": c.id, "cnpj": c.cnpj, "cnpj_raiz": raiz_de(c.cnpj),
             "workspace_status": w.status if w else None, "modulos": modulos,
+            # Identificação mostrada na tela (carregada do workspace: o usuário não redigita nada disso).
+            "workspace": {"nome": (w.name if w and w.name else c.name), "razao_social": c.name, "cnpj": c.cnpj,
+                          "cnpj_raiz": raiz_de(c.cnpj), "estabelecimento": estabelecimento(c.cnpj)},
             "vinculos": {a: _vinculo_out(vinc[a]) for a in AMBIENTES},
+            # Raiz vinculada a OUTRO workspace (só o CNPJ e a situação; nenhum dado da credencial de lá).
+            "vinculos_de_outro_workspace": {a: None if outros[a] is None else {
+                "cnpj": outros[a].cnpj, "estabelecimento": estabelecimento(outros[a].cnpj), "status": outros[a].status}
+                for a in AMBIENTES},
             "historico_vinculos": [_vinculo_out(v) for v in hist],
             "conector": None if conector is None else {
                 "configurado": conector.get("configurado"), "disponivel": conector.get("disponivel"),
@@ -395,6 +435,16 @@ class CredencialMeta(BaseModel):
 
 
 ADMIN_CREDENCIAL = acesso("admin", "apuracao_config", todas=True)
+
+
+def _recusar_raiz_de_outro(s: Session, c: Company, ambiente: str) -> None:
+    """Testar e ativar a conexão real falam (ou passam a falar) com a Receita por esta raiz: recusados enquanto a raiz
+    estiver com outro workspace e este não tiver vínculo próprio. Nada é enviado nem alterado."""
+    if _vinculo_vigente(s, c.id, ambiente) is None:
+        o = _vinculo_de_outro(s, c, ambiente)
+        if o is not None:
+            raise ProblemError(409, "VINCULO_RAIZ_DE_OUTRO_WORKSPACE", _msg_raiz_de_outro(c, o, ambiente) +
+                               " Nada foi enviado nem alterado.")
 
 
 def _validade_ok(c: Company, validade: date | None, now: datetime) -> None:
@@ -522,6 +572,7 @@ def testar_credencial(company_id: str, orgao: Literal["CBS"], ambiente: Literal[
         raise ProblemError(409, "CREDENCIAL_AUSENTE", "Nenhuma credencial cadastrada neste ambiente: nada a testar.")
     if m.credencial_raiz != raiz:
         raise ProblemError(409, "CREDENCIAL_DE_OUTRA_RAIZ", "Credencial cifrada para outra raiz: cadastre de novo.")
+    _recusar_raiz_de_outro(s, c, ambiente)
     if ambiente != "mock" and m.conexao_real_ativada_em is None:
         raise ProblemError(409, "CONEXAO_REAL_DESATIVADA", "O teste fala com a Receita Federal: ative antes a conexão "
                                                            "real deste workspace neste ambiente. Nada foi enviado.")
@@ -631,6 +682,7 @@ def put_conexao_real(company_id: str, orgao: Literal["CBS"], ambiente: Literal["
         if body.version != (m.version if m else 0):
             raise ProblemError(409, "VERSION_CONFLICT", "O módulo foi alterado em outra sessão. Recarregue e revise. "
                                                         "Nada foi alterado.")
+        _recusar_raiz_de_outro(s, c, ambiente)
         if m is not None and m.consulta_automatica:
             raise ProblemError(409, "CONSULTA_AUTOMATICA_LIGADA", "Desligue a consulta automática antes de ativar a "
                                                                   "conexão real: a primeira consulta real deve ser "
@@ -839,11 +891,12 @@ def _interno(s: Session, c: Company, com_credencial: bool, now: datetime) -> dic
     w = s.scalar(select(Workspace).where(Workspace.company_id == c.id))
     mods = {(m.orgao, m.ambiente): m for m in s.scalars(select(ApuracaoModulo).where(ApuracaoModulo.company_id == c.id))}
     vinc = {a: _vinculo_vigente(s, c.id, a) for a in AMBIENTES}
+    outros = {a: None if vinc[a] is not None else _vinculo_de_outro(s, c, a) for a in AMBIENTES}
     modulos = []
     for orgao in ORGAOS:
         for amb in AMBIENTES:
             m = mods.get((orgao, amb))
-            bl = bloqueios(c, w, m, vinc[amb], None, orgao, amb, hoje)  # o conector confere os seus bloqueios ao ser chamado
+            bl = bloqueios(c, w, m, vinc[amb], None, orgao, amb, hoje, outros[amb])  # o conector confere os seus bloqueios ao ser chamado
             item = {"orgao": orgao, "ambiente": amb, "habilitado": bool(m and m.habilitado),
                     "consulta_automatica": bool(m and m.consulta_automatica),
                     "terceiros_consomem": m.terceiros_consomem if m else "NAO_INFORMADO",

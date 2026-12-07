@@ -260,8 +260,21 @@ def test_sem_permissao_e_isolamento(ap):
         destino.credencial_envelope, destino.credencial_kid = origem.credencial_envelope, origem.credencial_kid
         destino.credencial_impressao, destino.credencial_raiz = origem.credencial_impressao, origem.credencial_raiz
         s.commit()
+    antes = dict(ap["gov"].chamadas)
+    r = _testar(ap, h=ap["hf"], company=ap["f"])  # a raiz está com a matriz: recusado antes de abrir o envelope
+    assert r.status_code == 409 and r.json()["code"] == "VINCULO_RAIZ_DE_OUTRO_WORKSPACE", r.text
+    # mesmo com a raiz passada para a filial pelo fluxo existente, o envelope copiado da matriz não abre
+    from core_api.models import ApuracaoVinculoRaiz
+
+    with st.core_sessions() as s:
+        vid = s.query(ApuracaoVinculoRaiz).filter_by(company_id=ap["a"], ambiente="mock").one().id
+    r = st.core.post(f"{P}/companies/{ap['a']}/apuracao/vinculos/{vid}/encerrar", headers=ap["ha"],
+                     json={"motivo": "a filial passa a consultar a raiz"})
+    assert r.status_code == 200, r.text
+    _vinculo(ap, "mock", company=ap["f"], h=ap["hf"])
     r = _testar(ap, h=ap["hf"], company=ap["f"])
-    assert r.status_code == 409 and r.json()["code"] == "CREDENCIAL_INVALIDA"
+    assert r.status_code == 409 and r.json()["code"] == "CREDENCIAL_INVALIDA", r.text
+    assert ap["gov"].chamadas == antes  # nada foi enviado ao órgão
 
 
 def test_ambiente_real_teste_bloqueado_sem_chamar_o_orgao(ap):

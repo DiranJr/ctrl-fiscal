@@ -61,6 +61,13 @@ export const AbaConfiguracao: React.FC<AbaProps & { onConfig: (c: ConfigApuracao
               </Button></div>
             )}
           </div>
+        ) : config.vinculos_de_outro_workspace?.[ambiente] ? (
+          // A raiz já está com outro workspace (matriz ou filial): sem pedido duplicado nem troca automática.
+          <p style={{ fontSize: '0.8125rem', margin: 0 }} data-motivo="raiz-outro-workspace">
+            {config.modulos.find((m) => m.ambiente === ambiente && m.bloqueios.some((x) => x.code === 'VINCULO_RAIZ_DE_OUTRO_WORKSPACE'))
+              ?.bloqueios.find((x) => x.code === 'VINCULO_RAIZ_DE_OUTRO_WORKSPACE')?.message
+              || 'A raiz deste CNPJ já está vinculada a outro workspace neste ambiente.'}
+          </p>
         ) : podePedirVinculo(perms) ? (
           <Button size="sm" onClick={() => { setConfRaiz(''); setPedindo(true); }}>Pedir vínculo à raiz</Button>
         ) : <p style={{ fontSize: '0.8125rem', margin: 0 }}>Sem vínculo. Pedir exige as permissões "Administrar" e "Configurar apuração".</p>}

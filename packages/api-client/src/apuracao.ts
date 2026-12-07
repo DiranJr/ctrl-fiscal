@@ -92,13 +92,34 @@ export interface VinculoRaiz {
 
 export interface FuncaoDesabilitada { funcao: string; titulo: string; motivo: string }
 
+/** Identificação do workspace carregada pelo servidor (a tela não pede para redigitar nada disso). */
+export interface IdentificacaoWorkspace {
+  /** Nome de exibição do workspace (a razão social quando não há). */
+  nome: string;
+  razao_social: string;
+  cnpj: string;
+  cnpj_raiz: string;
+  /** MATRIZ = ordem do estabelecimento 0001 no CNPJ. */
+  estabelecimento: 'MATRIZ' | 'FILIAL';
+}
+
+/** Vínculo vigente da MESMA raiz em OUTRO workspace (só CNPJ e situação; nada da credencial de lá). */
+export interface VinculoDeOutroWorkspace {
+  cnpj: string;
+  estabelecimento: 'MATRIZ' | 'FILIAL';
+  status: 'PENDENTE' | 'ATIVO' | string;
+}
+
 export interface ConfigApuracao {
   company_id: string;
   cnpj: string;
   cnpj_raiz: string;
   workspace_status: string | null;
+  /** Ausente em instalações anteriores a esta versão. */
+  workspace?: IdentificacaoWorkspace;
   modulos: ModuloApuracao[];
   vinculos: Record<AmbienteApuracao, VinculoRaiz | null>;
+  vinculos_de_outro_workspace?: Record<AmbienteApuracao, VinculoDeOutroWorkspace | null>;
   historico_vinculos: VinculoRaiz[];
   /** Estado do conector desta instalação; cofre_disponivel = o cofre tem chave (nunca a chave nem o identificador). */
   conector: { configurado?: boolean; disponivel?: boolean; cofre_disponivel?: boolean } | null;
