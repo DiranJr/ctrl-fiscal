@@ -249,3 +249,45 @@ def test_restricoes_de_fila(ostack, real, gov):
     r = troca(cur)
     assert r.status_code == 409 and r.json()["code"] == "DRAFT_LOCKED"
     assert atual(d)["service_profile_id"] == p1["id"]
+
+
+EXTRAS = {"obra_cib": "AB12345X", "obra_property_registration": "IPTU-FICT-77",
+          "additional_info": {"technical_doc": "ART FICT 1234", "document_reference": "Contrato fictício 15/2026",
+                              "order_number": "PED-FICT-77", "order_items": ["1", "2"], "notes": "Observação fictícia"}}
+
+
+def test_reedicao_preserva_cib_inscricao_e_infocompl(stack, world):
+    """Campos que o painel descartava: gravados na criação e mantidos em cada reedição (editor reenviando o que
+    carregou, edição de outro campo, serviço sem esses campos, troca de perfil); só null os remove."""
+    p1 = perfil(stack.core, world["a"], world["ha"], P1)
+    p3 = perfil(stack.core, world["a"], world["ha"], P3)
+    r = stack.fiscal.post(f"{F}/{world['a']}/drafts", headers=world["ha"], json={
+        "customer_id": world["customer"], "competence": "2026-10", "service_date": "2026-10-01", "amount": "1500.00",
+        "service_profile_id": p3["id"], "service": servico(p3, **EXTRAS),
+        "tax_settings": {"issqn_taxation": "TAXABLE", "iss_retention": "NOT_RETAINED", "ibs_cbs": IBS}})
+    assert r.status_code == 201, r.text
+    d = r.json()
+
+    def extras(x: dict) -> dict:
+        return {k: x["service"][k] for k in EXTRAS}
+
+    assert extras(get(stack, world, d)) == EXTRAS
+    # 1ª reedição: o editor reenvia o que carregou (e muda a descrição)
+    d = patch(stack, world["a"], world["ha"], d, service=servico(p3, description="Obra fictícia revisada", **extras(d)))
+    assert extras(get(stack, world, d)) == EXTRAS
+    # 2ª reedição: só outro campo (valor), sem o grupo serviço
+    d = patch(stack, world["a"], world["ha"], d, amount="1800.00")
+    assert extras(get(stack, world, d)) == EXTRAS
+    # serviço enviado sem esses campos: ausente = mantém
+    d = patch(stack, world["a"], world["ha"], d, service=servico(p3))
+    assert extras(get(stack, world, d)) == EXTRAS
+    # troca de perfil (P3 → P1, ainda obra 07.xx) com o editor reenviando os campos carregados
+    d = patch(stack, world["a"], world["ha"], d, service_profile_id=p1["id"], service=servico(p1, **extras(d)))
+    reaberto = get(stack, world, d)
+    assert reaberto["service_profile_id"] == p1["id"] and extras(reaberto) == EXTRAS
+    assert reaberto["amount"] == "1800.00" and reaberto["customer_id"] == world["customer"]
+    # null remove só o que foi pedido
+    d = patch(stack, world["a"], world["ha"], reaberto, service={**servico(p1), "additional_info": None})
+    final = get(stack, world, d)
+    assert final["service"]["additional_info"] is None
+    assert (final["service"]["obra_cib"], final["service"]["obra_property_registration"]) == ("AB12345X", "IPTU-FICT-77")

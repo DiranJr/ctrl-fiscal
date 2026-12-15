@@ -4,7 +4,7 @@ import { IbsCbsGroupsState, EMPTY_IBS_GROUPS, groupsFromIbs, applyGroups, valida
 import { ObraFields, ObraState, EMPTY_OBRA, obraFromService, obraToService, validateObra, shouldShowObra } from '../components/ObraFields.js';
 import { InfoComplFields, InfoComplState, EMPTY_INFO_COMPL, infoComplFromService, infoComplToPayload, validateInfoCompl } from '../components/InfoComplFields.js';
 import { ServiceProfilePicker } from '../components/ServiceProfilePicker.js';
-import { revalidarAposTroca, type ValoresServico } from '../components/trocaPerfil.js';
+import { AVISO_TROCA_SALVA, type ValoresServico } from '../components/trocaPerfil.js';
 import { RevisaoNfse, ConfirmacaoRevisao } from '../components/RevisaoNfse.js';
 import { ConfirmacaoProducao, montarConfirmacaoProducao, ModoEmissao } from '../components/ConfirmacaoProducao.js';
 import { OperacaoTributaria } from '../components/OperacaoTributaria.js';
@@ -812,23 +812,10 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
         return next;
       });
 
-      if (perfilTrocado) {
-        // Serviço trocado: confere de novo códigos, tributação e grupos com as regras do servidor (versão salva).
-        const r = await revalidarAposTroca(clients.fiscal, companyId, draftId);
-        if (!isSameCompany(companyId)) return;
-        showToast(r.texto, r.tipo);
-        if (r.issues) {
-          const issues = r.issues as ValidationIssue[];
-          setDraftIssuesMap((prev) => new Map(prev).set(draftId, issues));
-          setEditedDraftIds((prev) => { const next = new Set(prev); next.delete(draftId); return next; });
-        } else {
-          setEditedDraftIds((prev) => new Set(prev).add(draftId));
-        }
-      } else {
-        showToast('Rascunho atualizado com sucesso! É necessária nova validação antes do envio.', 'success');
-        // Registra que o rascunho requer nova validação
-        setEditedDraftIds((prev) => new Set(prev).add(draftId));
-      }
+      // Salvar não valida (Validar consulta a alíquota do ISS do município): só registra que falta validar de novo.
+      if (perfilTrocado) showToast(AVISO_TROCA_SALVA, 'warning');
+      else showToast('Rascunho atualizado com sucesso! É necessária nova validação antes do envio.', 'success');
+      setEditedDraftIds((prev) => new Set(prev).add(draftId));
 
       setEditDirty(false);
       setEditingDraft(null);

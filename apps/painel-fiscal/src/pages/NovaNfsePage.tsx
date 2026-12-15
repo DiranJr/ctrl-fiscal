@@ -4,7 +4,7 @@ import { IbsCbsGroupsState, EMPTY_IBS_GROUPS, groupsFromIbs, applyGroups, valida
 import { ObraFields, ObraState, EMPTY_OBRA, obraFromService, obraToService, validateObra, shouldShowObra } from '../components/ObraFields.js';
 import { InfoComplFields, InfoComplState, EMPTY_INFO_COMPL, infoComplFromService, infoComplToPayload, validateInfoCompl } from '../components/InfoComplFields.js';
 import { ServiceProfilePicker } from '../components/ServiceProfilePicker.js';
-import { revalidarAposTroca, type ValoresServico } from '../components/trocaPerfil.js';
+import { AVISO_TROCA_SALVA, type ValoresServico } from '../components/trocaPerfil.js';
 import { RevisaoNfse, ConfirmacaoRevisao } from '../components/RevisaoNfse.js';
 import { PendenciasRascunho } from '../components/PendenciasRascunho.js';
 import { normalizarPercentual, trocaDeUnidade } from '../components/tributosAproximados.js';
@@ -334,7 +334,7 @@ export const NovaNfsePage: React.FC<{ onNavigate: (route: string) => void }> = (
     'ibs.operation_indicator': enableIbsCbs ? ibs.operation_indicator : '', 'ibs.cst': enableIbsCbs ? ibs.cst : '',
     'ibs.class_code': enableIbsCbs ? ibs.class_code : '', 'ibs.personal_use': enableIbsCbs ? ibs.personal_use : '',
   };
-  // Troca do perfil nesta edição: depois de salvar, a validação é refeita no servidor (códigos, tributação, grupos).
+  // Troca do perfil nesta edição: depois de salvar, avisa que a validação deve ser refeita pelo botão Validar.
   const perfilTrocadoRef = useRef(false);
 
   // "Aplicar/trocar perfil de serviço": recebe os valores finais já decididos (ServiceProfilePicker/trocaPerfil).
@@ -673,10 +673,9 @@ export const NovaNfsePage: React.FC<{ onNavigate: (route: string) => void }> = (
 
       showToast(`Rascunho criado no servidor! ID: #${finalDraft.id.slice(0, 8)} (v${finalDraft.version}). Situação: Rascunho (Aguardando agendamento).`, 'success');
       if (perfilTrocadoRef.current) {
-        // Serviço trocado: confere de novo códigos, tributação e grupos com as regras do servidor (versão salva).
+        // Serviço trocado: salvar não valida (Validar consulta a alíquota do ISS); só avisa que é preciso validar.
         perfilTrocadoRef.current = false;
-        const r = await revalidarAposTroca(clients.fiscal, companyId, finalDraft.id);
-        if (isSameCompany(companyId)) showToast(r.texto, r.tipo);
+        showToast(AVISO_TROCA_SALVA, 'warning');
       }
       await refreshCounters();
       savedRef.current = true;

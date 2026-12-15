@@ -139,37 +139,13 @@ export function resultadoTroca(atual: ValoresServico, plano: PlanoTroca, substit
   return out;
 }
 
-export interface ResultadoRevalidacao {
-  texto: string;
-  tipo: 'success' | 'warning' | 'error';
-  issues: { severity: string; message?: string }[] | null;
-}
-
 /**
- * Depois de salvar uma troca de serviço, refaz a validação da versão salva (regras do servidor: códigos, tributação,
- * grupos obrigatórios, compatibilidade com o perfil). Uma falha aqui não desfaz o salvamento: só é informada.
+ * Aviso depois de salvar uma troca de serviço. Salvar NUNCA valida: a validação refaz as regras do servidor e consulta
+ * a alíquota do ISS do município (leitura oficial), por isso só acontece quando o usuário clica em "Validar".
  */
-export async function revalidarAposTroca(
-  fiscal: { validateDraft(companyId: string, draftId: string): Promise<{ valid: boolean; issues: { severity: string; message?: string }[] }> },
-  companyId: string, draftId: string,
-): Promise<ResultadoRevalidacao> {
-  try {
-    const res = await fiscal.validateDraft(companyId, draftId);
-    const erros = res.issues.filter((i) => i.severity === 'error').length;
-    const avisos = res.issues.filter((i) => i.severity === 'warning').length;
-    if (erros) {
-      return { tipo: 'warning', issues: res.issues,
-        texto: `Serviço trocado e validação refeita: ${erros} bloqueio(s) e ${avisos} aviso(s) para corrigir antes de agendar.` };
-    }
-    return { tipo: 'success', issues: res.issues,
-      texto: avisos ? `Serviço trocado e validação refeita: sem bloqueios, ${avisos} aviso(s).`
-        : 'Serviço trocado e validação refeita: sem pendências.' };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    return { tipo: 'error', issues: null,
-      texto: `Rascunho salvo, mas a nova validação falhou${msg ? ` (${msg})` : ''}: valide de novo antes de agendar.` };
-  }
-}
+export const AVISO_TROCA_SALVA =
+  'Serviço trocado e salvo. A validação anterior deixou de valer: clique em “Validar” para conferir códigos, '
+  + 'tributação e grupos com o novo serviço antes de agendar.';
 
 /** Resumo legível do que a troca mudou (mostrado na tela: nada é alterado em silêncio). */
 export function resumoTroca(plano: PlanoTroca, substituirEditados: boolean): string[] {

@@ -1,10 +1,11 @@
 // Troca do perfil de serviço no rascunho: o que o novo perfil preenche, o que foi editado (não sobrescrito sem
-// decisão), o que vinha do perfil anterior (limpo) e a revalidação depois de salvar. Dados fictícios.
+// decisão), o que vinha do perfil anterior (limpo) e o aviso depois de salvar (sem validar). Dados fictícios.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { ServiceProfile } from '@ctrl-fiscal/api-client';
 import {
-  planejarTroca, resultadoTroca, resumoTroca, revalidarAposTroca, valoresDoPerfil, valoresVazios, type ValoresServico,
+  AVISO_TROCA_SALVA, planejarTroca, resultadoTroca, resumoTroca, valoresDoPerfil, valoresVazios, type ValoresServico,
 } from '../src/components/trocaPerfil.ts';
 
 const IBS = { operation_indicator: '100301', cst: '000', class_code: '000001' };
@@ -113,18 +114,25 @@ test('mesmo valor no novo perfil: nada a fazer nem a perguntar', () => {
   assert.deepEqual(plano.conflitos, []);
 });
 
-test('revalidação após salvar a troca: resume bloqueios/avisos; falha não desfaz o salvamento', async () => {
-  const chamadas: string[] = [];
-  const ok = await revalidarAposTroca({ validateDraft: async (c, d) => { chamadas.push(`${c}/${d}`);
-    return { valid: false, issues: [{ severity: 'error' }, { severity: 'warning' }, { severity: 'info' }] }; } }, 'emp', 'd1');
-  assert.deepEqual(chamadas, ['emp/d1']);
-  assert.equal(ok.tipo, 'warning');
-  assert.match(ok.texto, /1 bloqueio\(s\) e 1 aviso\(s\)/);
-  assert.equal(ok.issues?.length, 3);
-  const limpo = await revalidarAposTroca({ validateDraft: async () => ({ valid: true, issues: [] }) }, 'emp', 'd1');
-  assert.equal(limpo.tipo, 'success');
-  const falha = await revalidarAposTroca({ validateDraft: async () => { throw new Error('rede'); } }, 'emp', 'd1');
-  assert.equal(falha.tipo, 'error');
-  assert.equal(falha.issues, null);
-  assert.match(falha.texto, /Rascunho salvo, mas a nova validação falhou \(rede\)/);
+test('salvar a troca não valida: só avisa que a validação anterior deixou de valer e aponta o botão Validar', () => {
+  assert.match(AVISO_TROCA_SALVA, /validação anterior deixou de valer/);
+  assert.match(AVISO_TROCA_SALVA, /“Validar”/);
+});
+
+test('validação (consulta oficial da alíquota do ISS) só nos handlers do botão Validar, nunca ao salvar', () => {
+  // Cada chamada validateDraft( nas telas do rascunho fica dentro de uma função handleValidate*.
+  const arquivos = ['../src/pages/NovaNfsePage.tsx', '../src/pages/DraftsPage.tsx', '../src/components/trocaPerfil.ts',
+    '../src/components/ServiceProfilePicker.tsx'];
+  const dentro: string[] = [];
+  for (const rel of arquivos) {
+    let funcao = '';
+    for (const linha of readFileSync(new URL(rel, import.meta.url), 'utf-8').split(/\r?\n/)) {
+      const m = linha.match(/const (\w+) = (?:async )?\(/);
+      if (m) funcao = m[1];
+      if (linha.includes('validateDraft(')) dentro.push(`${rel.split('/').pop()}:${funcao}`);
+    }
+  }
+  assert.deepEqual(dentro.sort(), [
+    'DraftsPage.tsx:handleValidateDraft', 'DraftsPage.tsx:handleValidateInEditor', 'NovaNfsePage.tsx:handleValidateDraft',
+  ]);
 });
