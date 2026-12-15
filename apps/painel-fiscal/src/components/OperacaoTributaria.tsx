@@ -87,7 +87,10 @@ export const OperacaoTributaria: React.FC<{
       )}
 
       {!draft && <p className="pf-help">Salve o rascunho para registrar a configuração desta operação.</p>}
-      {op && <p className="pf-help">{RESOLUCAO[op.resolution] || op.resolution}</p>}
+      {op && (op.profile_id && pid && op.profile_id !== pid
+        ? <p className="pf-help">Perfil de serviço escolhido na edição: substitui a configuração
+            “{op.profile_name || op.profile_id}” resolvida para a operação ({RESOLUCAO[op.resolution] || op.resolution})</p>
+        : <p className="pf-help">{RESOLUCAO[op.resolution] || op.resolution}</p>)}
       {op?.resolution === 'NOT_REGISTERED' && (op.errors || []).length > 0 && (
         <Alert variant="warning" title="Corrija para registrar">
           <ul className="pf-bullets">{(op.errors || []).map((e, i) => <li key={i}>{e.field}: {e.message}</li>)}</ul>

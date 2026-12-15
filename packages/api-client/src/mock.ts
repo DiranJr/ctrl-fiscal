@@ -1101,6 +1101,14 @@ export class MockFiscalApiClient implements IFiscalApiClient {
     }
 
     const current = list[idx];
+    // Mesma regra do servidor: na fila, em processamento ou emitido não se edita (agendado: retirar da fila antes).
+    if (!['DRAFT', 'WITHDRAWN', 'REJECTED'].includes(current.status)) {
+      throw new ProblemDetailsException({
+        type: 'urn:problem:draft-locked', title: 'Rascunho bloqueado', status: 409, code: 'DRAFT_LOCKED',
+        detail: `Rascunho em ${current.status} não pode ser editado.`
+          + (current.status === 'SCHEDULED' ? ' Retire-o da fila antes de editar.' : ''),
+      });
+    }
     if (req.expected_version !== undefined && current.version !== req.expected_version) {
       throw new ProblemDetailsException({
         type: 'urn:problem:version-conflict',
@@ -1135,9 +1143,16 @@ export class MockFiscalApiClient implements IFiscalApiClient {
             location_code: req.service.location_code ? req.service.location_code.replace(/\D/g, '') || null : null,
             obra_code: req.service.obra_code || null,
             obra_address: req.service.obra_address || null,
+            obra_cib: req.service.obra_cib !== undefined ? req.service.obra_cib : current.service.obra_cib,
+            obra_property_registration: req.service.obra_property_registration !== undefined
+              ? req.service.obra_property_registration : current.service.obra_property_registration,
+            additional_info: req.service.additional_info !== undefined ? req.service.additional_info : current.service.additional_info,
             description: req.service.description.trim(),
           }
         : current.service,
+      ...(req.service_profile_id !== undefined && req.service_profile_id !== current.service_profile_id
+        ? { service_profile_id: req.service_profile_id, service_profile_version: req.service_profile_id ? 1 : null }
+        : {}),
       amount: req.amount ?? current.amount,
       deductions: req.deductions ?? current.deductions,
       unconditional_discount: req.unconditional_discount !== undefined ? req.unconditional_discount : current.unconditional_discount,

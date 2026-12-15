@@ -4,6 +4,7 @@ import { IbsCbsGroupsState, EMPTY_IBS_GROUPS, groupsFromIbs, applyGroups, valida
 import { ObraFields, ObraState, EMPTY_OBRA, obraFromService, obraToService, validateObra, shouldShowObra } from '../components/ObraFields.js';
 import { InfoComplFields, InfoComplState, EMPTY_INFO_COMPL, infoComplFromService, infoComplToPayload, validateInfoCompl } from '../components/InfoComplFields.js';
 import { ServiceProfilePicker } from '../components/ServiceProfilePicker.js';
+import { revalidarAposTroca, type ValoresServico } from '../components/trocaPerfil.js';
 import { RevisaoNfse, ConfirmacaoRevisao } from '../components/RevisaoNfse.js';
 import { ConfirmacaoProducao, montarConfirmacaoProducao, ModoEmissao } from '../components/ConfirmacaoProducao.js';
 import { OperacaoTributaria } from '../components/OperacaoTributaria.js';
@@ -652,32 +653,31 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
     setEditFieldErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !prefixes.some((p) => k === p || k.startsWith(`${p}.`)))));
   };
 
-  // "Aplicar perfil de serviço" no editor: sobrescreve só os campos que o perfil define.
-  const applyServiceProfile = (p: ServiceProfile) => {
+  // Campos de serviço que o perfil pode preencher, como estão no editor (IBS/CBS desabilitado = vazio).
+  const editValoresServico: ValoresServico = {
+    national_code: editNationalCode, municipal_code: editMunicipalCode, nbs_code: editNbsCode, description: editDescription,
+    issqn_taxation: editTributosState.issqnTaxation, pis_cofins_cst: editTributosState.pisCofinsCst,
+    'ibs.operation_indicator': editEnableIbsCbs ? editIbs.operation_indicator : '',
+    'ibs.cst': editEnableIbsCbs ? editIbs.cst : '', 'ibs.class_code': editEnableIbsCbs ? editIbs.class_code : '',
+    'ibs.personal_use': editEnableIbsCbs ? editIbs.personal_use : '',
+  };
+
+  // "Aplicar/trocar perfil de serviço" no editor: recebe os valores finais já decididos (ServiceProfilePicker/
+  // trocaPerfil). Só os campos do perfil mudam; tomador, valores, datas e retenções ficam como estão. As pendências
+  // exibidas passam a "desatualizadas" (editDirty) até salvar e validar de novo.
+  const applyServiceProfile = (p: ServiceProfile, v: ValoresServico, ibsOn: boolean) => {
     setEditDirty(true);
     setEditServiceProfileId(p.id);
-    if (p.national_code) setEditNationalCode(p.national_code);
-    if (p.municipal_code) setEditMunicipalCode(p.municipal_code);
-    if (p.nbs_code) setEditNbsCode(p.nbs_code);
-    if (p.description) setEditDescription(p.description);
-    if (p.issqn_taxation || p.pis_cofins_cst) {
-      setEditTributosState((prev) => ({
-        ...prev,
-        ...(p.issqn_taxation ? { issqnTaxation: p.issqn_taxation } : {}),
-        ...(p.pis_cofins_cst ? { pisCofinsCst: p.pis_cofins_cst } : {}),
-      }));
-    }
-    if (p.ibs_cbs) {
-      const pi = p.ibs_cbs;
-      setEditEnableIbsCbs(true);
-      setEditIbs((prev) => ({
-        operation_indicator: pi.operation_indicator || prev.operation_indicator,
-        class_code: pi.class_code || prev.class_code,
-        cst: pi.class_code ? (pi.cst || pi.class_code.slice(0, 3)) : prev.cst,
-        personal_use: pi.personal_use ? pi.personal_use : prev.personal_use,
-      }));
-    }
-    clearEditErrors('service.national_code', 'service.municipal_code', 'service.nbs_code', 'service.description', 'tax_settings.ibs_cbs');
+    setEditNationalCode(v.national_code);
+    setEditMunicipalCode(v.municipal_code);
+    setEditNbsCode(v.nbs_code);
+    setEditDescription(v.description);
+    setEditTributosState((prev) => ({ ...prev, issqnTaxation: (v.issqn_taxation || prev.issqnTaxation) as TributosRetencoesState['issqnTaxation'], pisCofinsCst: v.pis_cofins_cst }));
+    setEditEnableIbsCbs(ibsOn);
+    setEditIbs({ operation_indicator: v['ibs.operation_indicator'], cst: v['ibs.cst'], class_code: v['ibs.class_code'],
+      personal_use: v['ibs.personal_use'] as IbsCbsValue['personal_use'] });
+    clearEditErrors('service.national_code', 'service.municipal_code', 'service.nbs_code', 'service.description',
+      'tax_settings.issqn_taxation', 'tax_settings.pis_cofins_cst', 'tax_settings.ibs_cbs', 'service_profile_id');
   };
 
   // Salvar Edição com controle estrito de versão (expected_version)
@@ -788,10 +788,12 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
       const cleanConditionalDiscount = editConditionalDiscount.trim() ? parseCurrencyPtBrToDecimal(editConditionalDiscount) : null;
       const cleanServiceDate = editServiceDate.trim() ? editServiceDate.trim() : null;
 
+      const perfilTrocado = (editServiceProfileId || null) !== (editingDraft.service_profile_id || null);
       await clients.fiscal.updateDraft(companyId, draftId, {
         expected_version: editingDraft.version,
         customer_id: editCustomerId || undefined,
-        service_profile_id: editServiceProfileId,
+        // Só quando muda: reenviar o mesmo perfil "reaplica" e registraria a versão vigente sem o usuário pedir.
+        ...(perfilTrocado ? { service_profile_id: editServiceProfileId } : {}),
         competence: editCompetence.trim(),
         service_date: cleanServiceDate,
         amount: cleanAmount,
@@ -803,11 +805,6 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
       });
       if (!isSameCompany(companyId)) return; // empresa trocada durante o envio: resposta ignorada
 
-      showToast('Rascunho atualizado com sucesso! É necessária nova validação antes do envio.', 'success');
-
-      // Registra que o rascunho requer nova validação
-      setEditedDraftIds((prev) => new Set(prev).add(draftId));
-
       // Limpa validações anteriores em cache
       setDraftIssuesMap((prev) => {
         const next = new Map(prev);
@@ -815,12 +812,34 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
         return next;
       });
 
+      if (perfilTrocado) {
+        // Serviço trocado: confere de novo códigos, tributação e grupos com as regras do servidor (versão salva).
+        const r = await revalidarAposTroca(clients.fiscal, companyId, draftId);
+        if (!isSameCompany(companyId)) return;
+        showToast(r.texto, r.tipo);
+        if (r.issues) {
+          const issues = r.issues as ValidationIssue[];
+          setDraftIssuesMap((prev) => new Map(prev).set(draftId, issues));
+          setEditedDraftIds((prev) => { const next = new Set(prev); next.delete(draftId); return next; });
+        } else {
+          setEditedDraftIds((prev) => new Set(prev).add(draftId));
+        }
+      } else {
+        showToast('Rascunho atualizado com sucesso! É necessária nova validação antes do envio.', 'success');
+        // Registra que o rascunho requer nova validação
+        setEditedDraftIds((prev) => new Set(prev).add(draftId));
+      }
+
       setEditDirty(false);
       setEditingDraft(null);
       await loadDrafts();
     } catch (err: any) {
       if (!isSameCompany(companyId)) return;
-      if (err instanceof ProblemDetailsException && err.problem.status === 409) {
+      if (err instanceof ProblemDetailsException && err.problem.code === 'DRAFT_LOCKED') {
+        // Entrou na fila (ou em processamento) depois que o editor foi aberto: nada foi alterado no servidor.
+        setEditError(`${err.problem.detail || 'Rascunho bloqueado para edição.'} Suas alterações locais foram preservadas; `
+          + 'se estiver agendado, use “Retirar da fila” na lista antes de editar.');
+      } else if (err instanceof ProblemDetailsException && err.problem.status === 409) {
         setIsConflict409(true);
         setEditError(
           `Conflito de Versão (HTTP 409): O rascunho foi modificado no servidor após a abertura. Suas alterações locais foram preservadas.`
@@ -1479,6 +1498,8 @@ export const DraftsPage: React.FC<{ onNavigate: (route: string) => void }> = ({ 
             {activeTab === 'servico' && (
               <div className="pf-form-stack">
                 <ServiceProfilePicker onApply={applyServiceProfile} selectedId={editServiceProfileId}
+                  valores={editValoresServico} ibsHabilitado={editEnableIbsCbs}
+                  bloqueio={editingDraft.editable === false ? 'Rascunho bloqueado para edição (na fila, em processamento ou emitido).' : null}
                   onClear={() => { setEditDirty(true); setEditServiceProfileId(null); }} />
 
                 <div className="pf-form-grid">

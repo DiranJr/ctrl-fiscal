@@ -1116,6 +1116,10 @@ export class HttpFiscalApiClient implements IFiscalApiClient {
     if (req.service_date) {
       payload.service_date = req.service_date;
     }
+    // Perfil de serviço escolhido na tela: o servidor confere workspace, situação e versão.
+    if (req.service_profile_id) {
+      payload.service_profile_id = req.service_profile_id;
+    }
 
     if (req.service.national_code) {
       payload.service.national_code = req.service.national_code.replace(/\D/g, '') || null;
@@ -1140,6 +1144,10 @@ export class HttpFiscalApiClient implements IFiscalApiClient {
         district: req.service.obra_address.district.trim(),
       };
     }
+    // Campos do serviço que não têm normalização aqui seguem como a tela montou (o servidor valida o formato).
+    if (req.service.obra_cib) payload.service.obra_cib = req.service.obra_cib.trim();
+    if (req.service.obra_property_registration) payload.service.obra_property_registration = req.service.obra_property_registration.trim();
+    if (req.service.additional_info) payload.service.additional_info = req.service.additional_info;
 
     if (req.tax_settings) {
       const ts: Record<string, any> = {};
@@ -1175,6 +1183,8 @@ export class HttpFiscalApiClient implements IFiscalApiClient {
     };
 
     if (req.customer_id !== undefined) payload.customer_id = req.customer_id;
+    // Troca (ou desvínculo, com null) do perfil de serviço: sem este campo o servidor mantém o perfil anterior.
+    if (req.service_profile_id !== undefined) payload.service_profile_id = req.service_profile_id;
     if (req.competence !== undefined) payload.competence = req.competence;
     if (req.service_date !== undefined) payload.service_date = req.service_date;
     if (req.amount !== undefined) payload.amount = req.amount;
@@ -1223,6 +1233,13 @@ export class HttpFiscalApiClient implements IFiscalApiClient {
             }
           : null;
       }
+      if (req.service.obra_cib !== undefined) {
+        sPayload.obra_cib = req.service.obra_cib ? req.service.obra_cib.trim() : null;
+      }
+      if (req.service.obra_property_registration !== undefined) {
+        sPayload.obra_property_registration = req.service.obra_property_registration ? req.service.obra_property_registration.trim() : null;
+      }
+      if (req.service.additional_info !== undefined) sPayload.additional_info = req.service.additional_info;
       payload.service = sPayload;
     }
 

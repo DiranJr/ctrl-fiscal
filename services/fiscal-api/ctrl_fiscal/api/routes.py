@@ -419,7 +419,8 @@ def create_draft(body: sc.DraftCreate, request: Request, cc: CompanyCtx = Depend
     c = ctx(request)
     customer = _core_guard(lambda: drafts_d.require_customer(c.core, cc.company.id, body.customer_id))
     data = body.model_dump()
-    data["_service_profile"] = _core_guard(lambda: drafts_d.load_profile(c.core, cc.company.id, body.service_profile_id))
+    data["_service_profile"] = drafts_d.perfil_vinculavel(
+        _core_guard(lambda: drafts_d.load_profile(c.core, cc.company.id, body.service_profile_id)))
     d = drafts_d.create_draft(s, company=cc.company, user_id=cc.user_id, customer=customer,
                               data=data, now=c.clock.now(), trace_id=trace_id_for(request))
     s.commit()

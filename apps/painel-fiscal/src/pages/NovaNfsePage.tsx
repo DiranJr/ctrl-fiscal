@@ -4,6 +4,7 @@ import { IbsCbsGroupsState, EMPTY_IBS_GROUPS, groupsFromIbs, applyGroups, valida
 import { ObraFields, ObraState, EMPTY_OBRA, obraFromService, obraToService, validateObra, shouldShowObra } from '../components/ObraFields.js';
 import { InfoComplFields, InfoComplState, EMPTY_INFO_COMPL, infoComplFromService, infoComplToPayload, validateInfoCompl } from '../components/InfoComplFields.js';
 import { ServiceProfilePicker } from '../components/ServiceProfilePicker.js';
+import { revalidarAposTroca, type ValoresServico } from '../components/trocaPerfil.js';
 import { RevisaoNfse, ConfirmacaoRevisao } from '../components/RevisaoNfse.js';
 import { PendenciasRascunho } from '../components/PendenciasRascunho.js';
 import { normalizarPercentual, trocaDeUnidade } from '../components/tributosAproximados.js';
@@ -222,6 +223,7 @@ export const NovaNfsePage: React.FC<{ onNavigate: (route: string) => void }> = (
 
   // Carrega no formulário TODOS os campos de um rascunho do servidor (inclusive obra, infoCompl e grupos IBS/CBS).
   const loadDraftIntoForm = (d: Draft) => {
+    perfilTrocadoRef.current = false;
     setServiceProfileId(d.service_profile_id || null);
     setDescription(d.service.description || '');
     setAmountInput(formatCurrencyPtBr(d.amount, false));
@@ -325,33 +327,37 @@ export const NovaNfsePage: React.FC<{ onNavigate: (route: string) => void }> = (
     }
   };
 
-  // "Aplicar perfil de serviço": sobrescreve só os campos que o perfil define.
-  const applyServiceProfile = (p: ServiceProfile) => {
+  // Campos de serviço que o perfil pode preencher, como estão no formulário (IBS/CBS desabilitado = vazio).
+  const valoresServico: ValoresServico = {
+    national_code: nationalCode, municipal_code: municipalCode, nbs_code: nbsCode, description,
+    issqn_taxation: tributosState.issqnTaxation, pis_cofins_cst: tributosState.pisCofinsCst,
+    'ibs.operation_indicator': enableIbsCbs ? ibs.operation_indicator : '', 'ibs.cst': enableIbsCbs ? ibs.cst : '',
+    'ibs.class_code': enableIbsCbs ? ibs.class_code : '', 'ibs.personal_use': enableIbsCbs ? ibs.personal_use : '',
+  };
+  // Troca do perfil nesta edição: depois de salvar, a validação é refeita no servidor (códigos, tributação, grupos).
+  const perfilTrocadoRef = useRef(false);
+
+  // "Aplicar/trocar perfil de serviço": recebe os valores finais já decididos (ServiceProfilePicker/trocaPerfil).
+  // Só os campos do perfil mudam; tomador, valores, datas e retenções ficam como estão.
+  const applyServiceProfile = (p: ServiceProfile, v: ValoresServico, ibsOn: boolean) => {
     touchedRef.current = true;
+    perfilTrocadoRef.current = true;
     setTouched(true);
     setServiceProfileId(p.id);
-    if (p.national_code) setNationalCode(p.national_code);
-    if (p.municipal_code) setMunicipalCode(p.municipal_code);
-    if (p.nbs_code) setNbsCode(p.nbs_code);
-    if (p.description) setDescription(p.description);
-    if (p.issqn_taxation || p.pis_cofins_cst) {
-      setTributosState((prev) => ({
-        ...prev,
-        ...(p.issqn_taxation ? { issqnTaxation: p.issqn_taxation } : {}),
-        ...(p.pis_cofins_cst ? { pisCofinsCst: p.pis_cofins_cst } : {}),
-      }));
-    }
-    if (p.ibs_cbs) {
-      const pi = p.ibs_cbs;
-      setEnableIbsCbs(true);
-      setIbs((prev) => ({
-        operation_indicator: pi.operation_indicator || prev.operation_indicator,
-        class_code: pi.class_code || prev.class_code,
-        cst: pi.class_code ? (pi.cst || pi.class_code.slice(0, 3)) : prev.cst,
-        personal_use: pi.personal_use ? pi.personal_use : prev.personal_use,
-      }));
-    }
-    clearFieldErrorsByPrefix('service.national_code', 'service.municipal_code', 'service.nbs_code', 'service.description', 'tax_settings.ibs_cbs');
+    setNationalCode(v.national_code);
+    setMunicipalCode(v.municipal_code);
+    setNbsCode(v.nbs_code);
+    setDescription(v.description);
+    setTributosState((prev) => ({ ...prev, issqnTaxation: (v.issqn_taxation || prev.issqnTaxation) as TributosRetencoesState['issqnTaxation'], pisCofinsCst: v.pis_cofins_cst }));
+    setEnableIbsCbs(ibsOn);
+    setIbs({ operation_indicator: v['ibs.operation_indicator'], cst: v['ibs.cst'], class_code: v['ibs.class_code'],
+      personal_use: v['ibs.personal_use'] as IbsCbsValue['personal_use'] });
+    // A validação e a revisão anteriores referiam-se ao serviço antigo.
+    setValidationIssues([]);
+    setReviewConfirmed(false);
+    setProdConfirmed(false);
+    clearFieldErrorsByPrefix('service.national_code', 'service.municipal_code', 'service.nbs_code', 'service.description',
+      'tax_settings.issqn_taxation', 'tax_settings.pis_cofins_cst', 'tax_settings.ibs_cbs', 'service_profile_id');
   };
 
   // Helper para preparar dados sanitizados garantindo preservação de zeros e valores decimais exatos.
@@ -582,7 +588,8 @@ export const NovaNfsePage: React.FC<{ onNavigate: (route: string) => void }> = (
         customer_id: selectedCustomerId,
         competence,
         service_date: serviceDate,
-        service_profile_id: serviceProfileId,
+        // Só quando muda: reenviar o mesmo perfil "reaplica" e registraria a versão vigente sem o usuário pedir.
+        ...((serviceProfileId || null) !== (activeDraft.service_profile_id || null) ? { service_profile_id: serviceProfileId } : {}),
         service,
         amount,
         unconditional_discount,
@@ -665,6 +672,12 @@ export const NovaNfsePage: React.FC<{ onNavigate: (route: string) => void }> = (
       if (!finalDraft) return; // empresa trocada durante o envio: resposta ignorada
 
       showToast(`Rascunho criado no servidor! ID: #${finalDraft.id.slice(0, 8)} (v${finalDraft.version}). Situação: Rascunho (Aguardando agendamento).`, 'success');
+      if (perfilTrocadoRef.current) {
+        // Serviço trocado: confere de novo códigos, tributação e grupos com as regras do servidor (versão salva).
+        perfilTrocadoRef.current = false;
+        const r = await revalidarAposTroca(clients.fiscal, companyId, finalDraft.id);
+        if (isSameCompany(companyId)) showToast(r.texto, r.tipo);
+      }
       await refreshCounters();
       savedRef.current = true;
       onNavigate('rascunhos');
@@ -948,7 +961,11 @@ export const NovaNfsePage: React.FC<{ onNavigate: (route: string) => void }> = (
             description="Preservação de zeros dos códigos cTribNac e cTribMun (exatos 3 dígitos) sem truncamento"
           >
             <ServiceProfilePicker onApply={applyServiceProfile} selectedId={serviceProfileId}
-              onClear={() => { touchedRef.current = true; setServiceProfileId(null); }} />
+              valores={valoresServico} ibsHabilitado={enableIbsCbs}
+              onClear={() => {
+                touchedRef.current = true; perfilTrocadoRef.current = true; setServiceProfileId(null);
+                setValidationIssues([]); setReviewConfirmed(false); setProdConfirmed(false);
+              }} />
 
             <div className="pf-form-grid">
               <Input

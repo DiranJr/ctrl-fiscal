@@ -509,15 +509,25 @@ def patch_draft(
         raise DomainError(409, "DRAFT_LOCKED", f"Rascunho em {d.status} não pode ser editado.{hint}")
     if d.version != expected_version:
         raise DomainError(409, "VERSION_CONFLICT", "Rascunho alterado por outra pessoa. Recarregue antes de salvar.")
+    # Perfil de serviço: a troca (outro perfil ou desvínculo) é conferida antes de qualquer alteração. Enviar o MESMO
+    # perfil é "reaplicar": registra a versão vigente (o painel só envia o campo quando o perfil muda ou é reaplicado).
+    troca_perfil = None
+    if "service_profile_id" in changes:
+        prof = changes.get("_service_profile")
+        novo = prof["id"] if prof else None
+        if novo != d.service_profile_id:
+            perfil_vinculavel(prof)
+        troca_perfil = {"from": {"id": d.service_profile_id, "version": d.service_profile_version},
+                        "to": {"id": novo, "version": prof["version"] if prof else None,
+                               "status": prof.get("status") if prof else None}}
     if "customer_id" in changes:
         # Troca de tomador ou recarga dos dados atuais do mesmo tomador (cadastro editado no core).
         cust = require_customer(core, d.company_id, changes["customer_id"])
         d.customer_id = cust["id"]
         d.customer_snapshot = customer_snapshot(cust)
-    if "service_profile_id" in changes:
-        prof = changes.get("_service_profile")
-        d.service_profile_id = prof["id"] if prof else None
-        d.service_profile_version = prof["version"] if prof else None
+    if troca_perfil:
+        d.service_profile_id = troca_perfil["to"]["id"]
+        d.service_profile_version = troca_perfil["to"]["version"]
     if "competence" in changes:
         d.competence = changes["competence"]
     if "service_date" in changes:
@@ -564,12 +574,26 @@ def patch_draft(
     d.version += 1
     d.updated_at = now
     audit(s, now, "draft.updated", company_id=d.company_id, actor_id=user_id, target_type="draft", target_id=d.id,
-          details={"fields": sorted(changes.keys())}, trace_id=trace_id)
+          details={"fields": sorted(k for k in changes if not k.startswith("_"))}, trace_id=trace_id)
+    if troca_perfil and troca_perfil["from"]["id"] != troca_perfil["to"]["id"]:
+        audit(s, now, "draft.service_profile_changed", company_id=d.company_id, actor_id=user_id, target_type="draft",
+              target_id=d.id, details={**troca_perfil, "draft_version": d.version}, trace_id=trace_id)
     return d
 
 
 def _issue(field: str, code: str, message: str, severity: str = "error") -> dict:
     return {"field": field, "code": code, "message": message, "severity": severity}
+
+
+def perfil_vinculavel(prof: dict | None) -> dict | None:
+    """Perfil escolhido para o rascunho (criação ou troca): perfil inativo não pode ser vinculado. Pendente de revisão
+    pode (ajuda a preparar o rascunho; o agendamento continua bloqueado até a aprovação)."""
+    if prof and prof.get("status") == "INACTIVE":
+        raise DomainError(422, "SERVICE_PROFILE_INACTIVE",
+                          f"Perfil \"{prof.get('name')}\" está inativo: escolha outro perfil ou reative-o em "
+                          "Configurações → Perfis de serviço.",
+                          [{"field": "service_profile_id", "code": "INACTIVE", "message": "Perfil inativo."}])
+    return prof
 
 
 def load_profile(core: CoreClient | None, company_id: str, profile_id: str | None) -> dict | None:
